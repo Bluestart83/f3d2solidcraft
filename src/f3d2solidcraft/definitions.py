@@ -54,6 +54,13 @@ _KINDS = {
     "RectangularPatternFeature": "pattern",
     "PathPatternFeature": "pattern",
     "MirrorFeature": "pattern",
+    "ConstructionPlane": "datum_plane",
+    "FilletFeature": "fillet",
+    "ChamferFeature": "chamfer",
+    "ShellFeature": "shell",
+    "CombineFeature": "combine",
+    "SplitBodyFeature": "split_body",
+    "DraftFeature": "draft",
 }
 _SURFACES = {"plane": "plane", "cylinder": "cylinder", "sphere": "sphere"}
 
@@ -158,6 +165,19 @@ class _Overlay:
         self.texts: dict[tuple[int, int], str] = {}  # (sketch index, text index) -> the file's entity id
         self.planes = {p["index"]: p for p in data.get("planes") or []}
         self.on: dict[str, dict] = {}  # the file's sketch id -> what Fusion says it stands on
+
+    def name(self) -> None:
+        """Give each feature the name the user sees in Fusion.
+
+        The file can keep the one it was made with, or none, and cadmpeg then numbers it. A default name
+        in another language is the same name.
+        """
+        for item in self.data.get("timeline") or []:
+            place = self.at.get(item["index"])
+            if place is None or not item.get("name") or item.get("type") not in _KINDS:
+                continue
+            if _key(item["name"]) != _key(self.features[place].name):
+                self.features[place] = dataclasses.replace(self.features[place], name=item["name"])
 
     # --- sketches and their texts
 
@@ -895,6 +915,7 @@ def overlay(design: Design, data: dict) -> Design:
     # After the features: what a sketch stands on can be an extrude only Fusion states whole.
     for record in data.get("sketches") or []:
         laid.stand(record)
+    laid.name()
     return dataclasses.replace(
         design, sketches=laid.sketches, features=laid.features, warnings=design.warnings + laid.warnings
     )

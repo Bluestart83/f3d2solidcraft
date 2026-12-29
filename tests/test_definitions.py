@@ -878,3 +878,14 @@ def test_a_sketch_moves_with_its_own_body_where_another_is_as_high(tools, tmp_pa
         eng.execute("parameters.change", {"name": "h", "expression": "12 mm"})
         plane = eng.query("sketch.inspect", {"sketch": "Sketch1"})["plane"]
     assert plane["origin"][2] == pytest.approx(12.0)
+
+
+def test_a_feature_takes_the_name_the_user_gave_it_and_keeps_a_translated_one():
+    sketches = [_sketch("a", *_square("a", 0, 0, 10)), _sketch("d", *_square("d", 0, 0, 5))]
+    features = [_feature(i, f"Sketch{i + 1}", "sketch", sketch=s.id) for i, s in enumerate(sketches)]
+    features.insert(1, _feature(1, "Plane1", "datum_plane"))
+    design = Design("", [], {s.id: s for s in sketches}, features, [])
+    named = [("Esquisse1", "Sketch"), ("lid", "ConstructionPlane"), ("front panel", "Sketch")]
+    data = {"timeline": [_item(i, *n) for i, n in enumerate(named)]}
+    laid = definitions.overlay(design, data)
+    assert [f.name for f in laid.features] == ["Sketch1", "lid", "front panel"]
