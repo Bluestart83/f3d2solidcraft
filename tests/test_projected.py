@@ -1,0 +1,108 @@
+"""A projected curve follows the edge or the sketch curve it is projected from."""
+
+import pytest
+
+from f3d2solidcraft.engine import Engine
+from f3d2solidcraft.mappers import Context
+from f3d2solidcraft.mappers.sketch import build_sketch
+from f3d2solidcraft.model import Design, Frame, Sketch, SketchConstraint, SketchEntity
+
+
+def _frame(z):
+    return Frame(origin=(0.0, 0.0, z), normal=(0.0, 0.0, 1.0), u_axis=(1.0, 0.0, 0.0))
+
+
+def _line(name, start, end, derived=False):
+    ends = {k: {"u": float(p[0]), "v": float(p[1])} for k, p in (("start", start), ("end", end))}
+    return SketchEntity(name, "line", False, ends, derived=derived)
+
+
+def _circle(name, center, radius, derived=False):
+    at = {"u": float(center[0]), "v": float(center[1])}
+    return SketchEntity(name, "circle", False, {"center": at, "radius": float(radius)}, derived=derived)
+
+
+def _sketch(name, z, entities, constraints=()):
+    return Sketch(id=name, frame=_frame(z), entities=entities, profiles=(), constraints=constraints)
+
+
+def _built(eng, *sketches, bodies=()):
+    """The sketches drawn in order over bodies the replay is said to have built."""
+    design = Design(source="", parameters=[], sketches={s.id: s for s in sketches}, features=[], bodies=[])
+    ctx = Context(eng, design, {}, {}, {}, {b: b for b in bodies}, {})
+    warnings = [w for s in sketches for w in build_sketch(s, s.id, ctx)]
+    return ctx, warnings
+
+
+def _curve(eng, ctx, sketch, entity):
+    (drawn,) = ctx.curve_ids[entity]
+    curves = eng.query("sketch.inspect", {"sketch": sketch})["curves"]
+    return next(c for c in curves if c["id"] == drawn)
+
+
+def _grow(eng, value):
+    eng.execute("parameters.change", {"name": "W", "expression": f"{value} mm"})
+
+
+def test_a_line_projected_from_an_edge_moves_with_the_body_and_takes_what_joins_it(tools):
+    with Engine(tools.solidcraft_cli) as eng:
+        eng.new_design()
+        eng.execute("parameters.add", {"name": "W", "expression": "20 mm"})
+        eng.execute("solid.box", {"length": "W", "width": 10, "height": 5, "corner": [0, 0, 0]})
+        edge = _line("edge", (20, 0), (20, 10), derived=True)
+        ctx, warnings = _built(eng, _sketch("s", 5.0, (edge, _line("l", (20, 0), (30, 0)))), bodies=["Body1"])
+        _grow(eng, 24)
+        assert _curve(eng, ctx, "s", "edge")["start_at"][0] == pytest.approx(24)
+        assert _curve(eng, ctx, "s", "l")["start_at"][0] == pytest.approx(24)
+    assert not [w for w in warnings if "do not follow" in w]
+
+
+def test_a_circle_projected_from_a_bore_keeps_its_size(tools):
+    with Engine(tools.solidcraft_cli) as eng:
+        eng.new_design()
+        eng.execute("parameters.add", {"name": "W", "expression": "5 mm"})
+        eng.execute("solid.cylinder", {"radius": "W", "height": 8, "base": [3, 0, 0]})
+        ctx, _ = _built(eng, _sketch("s", 8.0, (_circle("c", (3, 0), 5, derived=True),)), bodies=["Body1"])
+        _grow(eng, 6)
+        assert _curve(eng, ctx, "s", "c")["radius"] == pytest.approx(6)
+
+
+def test_a_curve_projected_from_an_earlier_sketch_follows_it(tools):
+    with Engine(tools.solidcraft_cli) as eng:
+        eng.new_design()
+        eng.execute("parameters.add", {"name": "W", "expression": "5 mm"})
+        first = _sketch("a", 0.0, (_circle("c", (1, 2), 5),))
+        ctx, _ = _built(eng, first, _sketch("b", 30.0, (_circle("p", (1, 2), 5, derived=True),)))
+        drawn = ctx.curve_ids["c"][0]
+        eng.execute("sketch.dimension", {"sketch": "a", "entities": [drawn], "type": "radius", "value": "W"})
+        _grow(eng, 7)
+        assert _curve(eng, ctx, "b", "p")["radius"] == pytest.approx(7)
+
+
+def test_a_projected_curve_with_no_source_in_the_design_is_fixed_and_said(tools):
+    with Engine(tools.solidcraft_cli) as eng:
+        eng.new_design()
+        eng.execute("solid.box", {"length": 20, "width": 10, "height": 5, "corner": [0, 0, 0]})
+        stray = _line("stray", (20, 0), (20, 9.99), derived=True)
+        ctx, warnings = _built(eng, _sketch("s", 5.0, (stray,)), bodies=["Body1"])
+        assert _curve(eng, ctx, "s", "stray")["fixed"]
+    assert [w for w in warnings if "do not follow" in w]
+
+
+def test_a_constraint_on_a_projected_curve_is_applied(tools):
+    with Engine(tools.solidcraft_cli) as eng:
+        eng.new_design()
+        eng.execute("parameters.add", {"name": "W", "expression": "20 mm"})
+        eng.execute("solid.box", {"length": "W", "width": 10, "height": 5, "corner": [0, 0, 0]})
+        entities = (
+            _line("edge", (20, 0), (20, 10), derived=True),
+            _line("l", (12, 4), (17, 4)),
+            SketchEntity("p", "point", False, {"position": {"u": 17.0, "v": 4.0}}),
+            _line("m", (20, 4), (25, 4)),
+            SketchEntity("q", "point", False, {"position": {"u": 20.0, "v": 4.0}}),
+        )
+        held = SketchConstraint("coincident", {"kind": "coincident", "entities": ["q", "edge"]})
+        ctx, _ = _built(eng, _sketch("s", 5.0, entities, (held,)), bodies=["Body1"])
+        _grow(eng, 22)
+        assert _curve(eng, ctx, "s", "m")["start_at"][0] == pytest.approx(22)
+        assert _curve(eng, ctx, "s", "l")["end_at"][0] == pytest.approx(17)

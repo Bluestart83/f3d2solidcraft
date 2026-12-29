@@ -157,10 +157,10 @@ def test_the_report_counts_the_dimensions_applied_and_the_ones_skipped_with_why(
     _code, report, sketches, _parameters = converted("Caja parametrica v2.f3d")
     dims = report["dimensions"]
     assert dims["fusion"] == dims["applied"] + dims["reference"] + dims["ambiguous"] + dims["skipped"]
-    assert dims["applied"] == sum(len(_driving(s)) for s in sketches.values())
+    # An offset is one dimension of the file's and one per curve of its chain here.
+    assert 0 < dims["applied"] <= sum(len(_driving(s)) for s in sketches.values())
     assert sum(dims["reasons"].values()) == dims["skipped"]
-    # Caja's offsets are the ones still left: `sketch.dimension` is not given an offset yet.
-    assert any("offset" in reason for reason in dims["reasons"]), dims["reasons"]
+    assert not any("offset" in reason for reason in dims["reasons"]), dims["reasons"]
     rows = {row["sketch"]: row for row in dims["sketches"]}
     assert rows["Latch Bar Profile"]["applied"] == 1
 

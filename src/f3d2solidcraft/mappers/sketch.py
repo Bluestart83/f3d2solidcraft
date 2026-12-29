@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import re
 from collections import Counter
 from dataclasses import dataclass, field
 from itertools import pairwise
@@ -16,10 +17,12 @@ from f3d2solidcraft.geometry import (
     nurbs_curve,
     plane_spec,
 )
-from f3d2solidcraft.mappers import Context, Unsupported, definition, register
+from f3d2solidcraft.mappers import Context, Unsupported, definition, fonts, register
 from f3d2solidcraft.mappers.components import holder_of, placed_frame
 from f3d2solidcraft.mappers.following import followed
 from f3d2solidcraft.mappers.params import embedded, named_length, negated
+from f3d2solidcraft.mappers.projected import link_projected
+from f3d2solidcraft.mappers.sketch_pattern import KINDS, copies, make_pattern
 from f3d2solidcraft.model import Feature, Sketch, SketchEntity
 
 
@@ -216,9 +219,8 @@ def _spline(e: SketchEntity) -> list[dict]:
 # this is a translation, not an inference. Measured over the corpus: perpendicular 44, parallel 24,
 # tangent 21, collinear 19, concentric 9, equal 4, of 187 records that were reported unhandled.
 #
-# Deliberately not here: `midpoint` (its record pairs a sketch *point* with a line: `_midpoint`),
-# `coincident_loci` (a list of loci, not a pair), `symmetry`, and `native` (cadmpeg did not type it).
-# The last three keep saying so.
+# Not here: `midpoint`, `coincident` and `symmetric`, which can name a sketch *point* (`_midpoint`,
+# `_coincident`, `_symmetric`), and `native`, which cadmpeg did not type and which says so.
 _PAIRED = {
     "perpendicular": "sketch.constraint.perpendicular",
     "parallel": "sketch.constraint.parallel",
@@ -227,40 +229,6 @@ _PAIRED = {
     "concentric": "sketch.constraint.concentric",
     "equal": "sketch.constraint.equal",
 }
-
-
-def _coincident_loci(sketch: Sketch, c) -> str:
-    """Why a `coincident_loci` is not applied, with what the file actually says.
-
-    Measured over the corpus: every one of its 55 records pairs exactly two `point` entities, and in
-    **every** one the two sit at the same position — distance 0.00e+00. What they pin is therefore not
-    a position but an identity, and the file names it with point-entity ids this converter has no way
-    to match to SolidCraft's own points, which are named for what they belong to (`origin`,
-    `c1.center`, `l2.start`).
-
-    Matching by position was measured and does not carry it: of the 51 reachable records, 6 land where
-    exactly one engine point is — and those 6 resolve to **one and the same** point (`origin` five
-    times, `c1.center` once), so there is nothing left to constrain, as with a plain `coincident`. The
-    other 45 land where 2 to 12 engine points share the spot, and picking the wrong pair of those
-    would **move geometry**, which is the one outcome worth less than a warning. So this says what the
-    file says and stops there.
-    """
-    loci = c.definition.get("loci") or []
-    by_id = {e.id: e for e in sketch.entities}
-    places = []
-    for locus in loci:
-        entity = by_id.get(locus.get("entity", "")) if isinstance(locus, dict) else None
-        position = (entity.geometry.get("position") if entity else None) or {}
-        places.append(
-            f"({float(position['u']):.4g}, {float(position['v']):.4g})"
-            if "u" in position and "v" in position
-            else "an entity this sketch does not hold"
-        )
-    where = " and ".join(places) if places else "nothing"
-    return (
-        f"constraint coincident_loci skipped: it pins {len(loci)} point entities of the file, at "
-        f"{where}, and nothing in the file says which of SolidCraft's points there each one is"
-    )
 
 
 def _one_curve(ctx: Context, entity: str) -> tuple[str | None, str]:
@@ -303,7 +271,7 @@ def _paired(ctx: Context, c) -> list[str]:
     return []
 
 
-def _midpoint(ctx: Context, sketch: Sketch, c) -> list[str]:
+def _midpoint(ctx: Context, sketch: Sketch, points: list[_Point], c) -> list[str]:
     """Hold a sketch point at the middle of a line, or say why it could not be.
 
     The record names a `point` entity, which SolidCraft has no name for: its points are named for the
@@ -316,20 +284,110 @@ def _midpoint(ctx: Context, sketch: Sketch, c) -> list[str]:
         return [f"constraint midpoint skipped: its line {why}"]
     by_id = {e.id: e for e in sketch.entities}
     try:
-        point = _resolve(ctx, by_id, _engine_points(ctx, sketch), c.definition.get("point"))
+        point = _resolve(ctx, by_id, points, c.definition.get("point"))
     except _Skipped as skipped:
         return [f"constraint midpoint skipped: {skipped.detail}"]
     if point.id.startswith(f"{line}."):
         return [f"constraint midpoint skipped: the point is {point.id}, an end of the line itself"]
+    return _constrain(ctx, "midpoint", "sketch.constraint.midpoint", {"point": point.id, "line": line})
+
+
+def _constrain(ctx: Context, kind: str, command: str, params: dict) -> list[str]:
     try:
-        ctx.engine.execute("sketch.constraint.midpoint", {"point": point.id, "line": line})
+        ctx.engine.execute(command, params)
     except CommandRefused as exc:
-        return [f"constraint midpoint of {point.id} on {line} refused: {exc.message}"]
+        named = "/".join(str(v) for v in params.values())
+        return [f"constraint {kind} on {named} refused: {exc.message}"]
     return []
 
 
+def _coincident(ctx: Context, sketch: Sketch, points: list[_Point], c) -> list[str]:
+    """Hold a point on a curve, or two points together, as Fusion does.
+
+    Two points at one place the engine joined as it drew them (`JOINED`), so that says nothing new. A
+    point on a curve it does not know of: left out, a dimension between two corners of construction
+    lines moves the corners and leaves the outline they lie on where it was. The point must lie on the
+    curve as the file has them; one that does not was read wrong and would move the sketch.
+    """
+    by_id = {e.id: e for e in sketch.entities}
+    try:
+        refs = [_resolve(ctx, by_id, points, x) for x in c.definition.get("entities") or c.definition["loci"]]
+    except _Skipped as skipped:
+        return [f"constraint coincident skipped: {skipped.detail}"]
+    refs.sort(key=lambda r: r.at is None)
+    if len(refs) != 2 or refs[0].at is None:
+        return ["constraint coincident skipped: it joins two curves"]
+    point, other = refs
+    if point.id == other.id or point.id.startswith(f"{other.id}."):
+        return []
+    apart = math.dist(point.at, other.at) if other.at is not None else _off_curve(other.entity, point.at)
+    if other.at is not None and apart <= JOINED:
+        return []
+    if apart is None or apart > POINT_TOLERANCE:
+        how = "is not measured" if apart is None else f"is {apart:.3g} mm away"
+        return [f"constraint coincident of {point.id} on {other.id} skipped: it {how} in the file"]
+    return _constrain(ctx, "coincident", "sketch.constraint.coincident", {"a": point.id, "b": other.id})
+
+
+def _symmetric(ctx: Context, sketch: Sketch, points: list[_Point], c) -> list[str]:
+    """Hold two points or two curves mirrored about a line."""
+    by_id = {e.id: e for e in sketch.entities}
+    axis, why = _one_curve(ctx, c.definition.get("axis", ""))
+    if axis is None:
+        return [f"constraint symmetric skipped: its axis {why}"]
+    try:
+        first, second = (_resolve(ctx, by_id, points, c.definition.get(k)) for k in ("first", "second"))
+    except _Skipped as skipped:
+        return [f"constraint symmetric skipped: {skipped.detail}"]
+    if first.id == second.id:
+        return []
+    params = {"a": first.id, "b": second.id, "line": axis}
+    return _constrain(ctx, "symmetric", "sketch.constraint.symmetry", params)
+
+
+def _equal_many(ctx: Context, c) -> list[str]:
+    drawn = [_one_curve(ctx, e) for e in c.definition.get("entities") or []]
+    if len(drawn) < 2 or any(cid is None for cid, _ in drawn):
+        why = next((why for cid, why in drawn if cid is None), "is alone")
+        return [f"constraint equal skipped: a curve it names {why}"]
+    return _constrain(ctx, "equal", "sketch.constraint.equal", {"curves": [cid for cid, _ in drawn]})
+
+
+def _fixed(ctx: Context, sketch: Sketch, points: list[_Point], c) -> list[str]:
+    try:
+        held = _resolve(ctx, {e.id: e for e in sketch.entities}, points, c.definition.get("entity"))
+    except _Skipped as skipped:
+        return [f"constraint fixed skipped: {skipped.detail}"]
+    return _constrain(ctx, "fixed", "sketch.constraint.fix", {"entities": [held.id]})
+
+
+def _aligned(ctx: Context, sketch: Sketch, points: list[_Point], c) -> list[str]:
+    """Hold two points level, or one plumb above the other."""
+    kind = c.kind.removesuffix("_points")
+    by_id = {e.id: e for e in sketch.entities}
+    try:
+        ends = [_resolve(ctx, by_id, points, c.definition.get(k)) for k in ("first", "second")]
+    except _Skipped as skipped:
+        return [f"constraint {kind} skipped: {skipped.detail}"]
+    if any(r.at is None for r in ends) or ends[0].id == ends[1].id:
+        return [f"constraint {kind} skipped: it does not name two points of the drawn sketch"]
+    return _constrain(ctx, kind, f"sketch.constraint.{kind}", {"points": [r.id for r in ends]})
+
+
+# The constraints that can name a point of the sketch, and what applies each.
+_ON_POINTS = {
+    "midpoint": _midpoint,
+    "coincident": _coincident,
+    "coincident_loci": _coincident,
+    "symmetric": _symmetric,
+    "fixed": _fixed,
+    "horizontal_points": _aligned,
+    "vertical_points": _aligned,
+}
+
+
 def _fix_derived(ctx: Context, drawable: list[SketchEntity]) -> list[str]:
-    """Fix the curves Fusion derives from other geometry where the file has them solved.
+    """Fix the curves Fusion derives from geometry not found here (`link_projected`) where the file has them.
 
     A projected edge follows its source in Fusion and never the sketch's solver, so drawn free it is
     the one part of the sketch a parameter change moves that Fusion would not: measured on a public
@@ -413,6 +471,9 @@ class _Skipped(Exception):
         self.detail = detail or reason
 
 
+_PATTERN_ROLE = re.compile(r"[CR]-Pattern")
+
+
 @dataclass
 class DimensionTally:
     """What became of one sketch's Fusion dimensions, as the report counts them.
@@ -471,6 +532,49 @@ def _engine_points(ctx: Context, sketch: Sketch) -> list[_Point]:
     return points
 
 
+def _named_points(sketch: Sketch) -> list[SketchEntity]:
+    """The point entities a constraint or a dimension of this sketch names, in the file's order."""
+    named: set[str] = set()
+
+    def read(value: object) -> None:
+        if isinstance(value, str):
+            named.add(value)
+        elif isinstance(value, dict):
+            for part in value.values():
+                read(part)
+        elif isinstance(value, list):
+            for part in value:
+                read(part)
+
+    for record in (*sketch.constraints, *sketch.typed_dimensions):
+        read(record.definition)
+    return [e for e in sketch.entities if e.kind == "point" and e.id in named]
+
+
+def _place_of(point: SketchEntity) -> tuple[float, float] | None:
+    position = point.geometry.get("position") if isinstance(point.geometry, dict) else None
+    if not isinstance(position, dict):
+        return None
+    u, v = _number(position.get("u")), _number(position.get("v"))
+    return None if u is None or v is None else (u, v)
+
+
+def _draw_points(ctx: Context, sketch: Sketch, points: list[_Point]) -> list[_Point]:
+    """Draw the points the sketch's constraints or dimensions name that no drawn curve brings.
+
+    A point of its own (the middle of a rectangle, a corner a sketch fillet cut away) is nothing to
+    draw until something is held to it, and then what hangs on it is lost without it.
+    """
+    out: list[_Point] = []
+    for e in _named_points(sketch):
+        at = _place_of(e)
+        if at is None or _point_at(points + out, at) is not None:
+            continue
+        drawn = ctx.engine.execute("sketch.point", {"point": list(at), "connect": False})
+        out.append((drawn["point"], at))
+    return out
+
+
 @dataclass
 class _Ref:
     """One entity a dimension measures, as SolidCraft names it: a point and where, or a curve."""
@@ -504,6 +608,8 @@ def _point_at(points: list[_Point], at: tuple[float, float]) -> _Ref | None:
 def _resolve(ctx: Context, by_id: dict[str, SketchEntity], points: list[_Point], ref: object) -> _Ref:
     """The SolidCraft point or curve a dimension's entity is, or `_Skipped` saying why there is none."""
     if isinstance(ref, dict):
+        if ref.get("kind") == "frame" and ref.get("frame") == "origin":
+            return _Ref("origin", (0.0, 0.0))
         if ref.get("kind") not in (None, "entity"):
             raise _Skipped("it measures a locus this converter does not read", f"a {ref.get('kind')} locus")
         ref = ref.get("entity")
@@ -511,14 +617,12 @@ def _resolve(ctx: Context, by_id: dict[str, SketchEntity], points: list[_Point],
     if entity is None:
         raise _Skipped("an entity it measures is not in the sketch")
     if entity.kind == "point":
-        position = entity.geometry.get("position") if isinstance(entity.geometry, dict) else None
-        u = _number(position.get("u")) if isinstance(position, dict) else None
-        v = _number(position.get("v")) if isinstance(position, dict) else None
-        found = _point_at(points, (u, v)) if u is not None and v is not None else None
+        at = _place_of(entity)
+        found = _point_at(points, at) if at is not None else None
         if found is None:
             raise _Skipped(
                 "a point it measures is not one SolidCraft drew",
-                f"no point of the drawn sketch at ({u}, {v})" if u is not None and v is not None else "",
+                f"no point of the drawn sketch at {at}" if at is not None else "",
             )
         return found
     cid, why = _one_curve(ctx, entity.id)
@@ -559,6 +663,15 @@ def _off_line(line: SketchEntity, at: tuple[float, float] | list[float]) -> floa
     return abs((x1 - x0) * (y0 - py) - (x0 - px) * (y1 - y0)) / length
 
 
+def _off_curve(curve: SketchEntity, at: tuple[float, float]) -> float | None:
+    """How far a point sits from a line carried on past its ends, or from a circle, or None."""
+    if curve.kind == "line":
+        return _off_line(curve, at)
+    if curve.kind in ("circle", "arc"):
+        return abs(math.dist(_uv(curve.geometry["center"]), at) - float(curve.geometry["radius"]))
+    return None
+
+
 def _measures(kind: str, refs: list[_Ref]) -> list[float] | None:
     """What the drawn sketch measures for this dimension, or None when this does not compute it.
 
@@ -581,6 +694,12 @@ def _measures(kind: str, refs: list[_Ref]) -> list[float] | None:
             return None
         off = _off_line(curves[0], _uv(curves[1].geometry["start"]))
         return None if off is None else [off]
+    if kind == "distance" and len(curves) == 2 and all(c.kind in ("circle", "arc") for c in curves):
+        # Between two circles the engine reads the gap from edge to edge; about one centre, that is the
+        # difference of the radii, which is what Fusion's dimension between concentric circles is.
+        if math.dist(*(_uv(c.geometry["center"]) for c in curves)) > POINT_TOLERANCE:
+            return None
+        return [abs(float(curves[0].geometry["radius"]) - float(curves[1].geometry["radius"]))]
     if kind in ("diameter", "radius") and len(curves) == 1 and curves[0].kind in ("circle", "arc"):
         radius = float(curves[0].geometry["radius"])
         return [2.0 * radius if kind == "diameter" else radius]
@@ -669,17 +788,31 @@ def _place(placed: _Placed, kind: str, refs: list[_Ref]) -> None:
 
 
 def _apply(
-    ctx: Context, name: str, kind: str, refs: list[_Ref], placed: _Placed, tally: DimensionTally
+    ctx: Context,
+    name: str,
+    kind: str,
+    refs: list[_Ref],
+    placed: _Placed,
+    tally: DimensionTally,
+    driven: bool = False,
 ) -> list[str]:
-    """Apply one dimension to these entities with its parameter, once `_checked` passes it."""
+    """Apply one dimension to these entities with its parameter, once `_checked` passes it.
+
+    One Fusion only measures with (`driven`) is placed the same way here. Made to drive, it would take
+    the place of the one that does, and the two would conflict at the first change.
+    """
     ids = [r.id for r in refs]
     expression = _checked(ctx, name, kind, refs)
-    params = {"entities": ids, "type": kind, "value": expression, "if_redundant": "driven"}
+    params = {"entities": ids, "type": kind}
+    params |= {"driven": True} if driven else {"value": expression, "if_redundant": "driven"}
     try:
         out = ctx.engine.execute("sketch.dimension", params)
     except CommandRefused as exc:
         raise _refused(kind, refs, exc) from None
     _place(placed, kind, refs)
+    if driven:
+        tally.reference += 1
+        return []
     if isinstance(out, dict) and (out.get("redundant") or out.get("driven")):
         tally.reference += 1
         by = ", ".join(out.get("determined_by") or []) or "its constraints"
@@ -716,6 +849,31 @@ def _reference(
     return [said]
 
 
+def _offset(
+    ctx: Context, by_id: dict[str, SketchEntity], d, placed: _Placed, tally: DimensionTally
+) -> list[str]:
+    """An offset of a chain of curves: each curve beside its source, all at the one parameter's distance.
+
+    The engine has no such relation between curves already drawn, and it is the sum of what it has: two
+    lines parallel and that far apart, two arcs about one centre with that much between their radii.
+    """
+    curves = [
+        tuple(_resolve(ctx, by_id, [], pair.get(side)) for side in ("source", "result"))
+        for pair in d.definition.get("pairs") or []
+    ]
+    if not curves:
+        raise _Skipped("the file does not say what it measures")
+    for refs in curves:  # all checked before the first is sent: half an offset is not one
+        _checked(ctx, d.parameter, "distance", list(refs))
+    before, said = tally.applied, []
+    for source, result in curves:
+        kind = "parallel" if source.entity.kind == "line" else "concentric"
+        said += _constrain(ctx, kind, _PAIRED[kind], {"a": source.id, "b": result.id})
+        said += _apply(ctx, d.parameter, "distance", [source, result], placed, tally, d.driven)
+    tally.applied = before + (tally.applied > before)  # one dimension of Fusion's, however many here
+    return said
+
+
 def _typed(
     ctx: Context, sketch: Sketch, dims: list, points: list[_Point], placed: _Placed, tally
 ) -> list[str]:
@@ -733,10 +891,15 @@ def _typed(
     """
     name = dims[0].parameter
     by_id = {e.id: e for e in sketch.entities}
-    ordered = sorted(dims, key=lambda d: d.kind not in _TYPES)
+    # An offset with the whole chain first: a distance beside it is only one of its curves.
+    ordered = sorted(
+        dims, key=lambda d: (d.kind != "offset", -len(d.definition.get("pairs") or []), d.kind not in _TYPES)
+    )
     reasons: list[_Skipped] = []
     for d in ordered:
         try:
+            if d.kind == "offset":
+                return _offset(ctx, by_id, d, placed, tally)
             kind = _TYPES.get(d.kind)
             if kind is None:
                 raise _Skipped(f"{d.kind} dimension is not rebuilt yet")
@@ -769,7 +932,7 @@ def _typed(
                     raise _Skipped("the file does not say what it measures")
                 refs = [_resolve(ctx, by_id, points, x) for x in listed]
                 note = "; ".join(r.note for r in refs if r.note)
-            said = _apply(ctx, name, kind, refs, placed, tally)
+            said = _apply(ctx, name, kind, refs, placed, tally, any(d.driven for d in dims))
         except _Skipped as why:
             reasons.append(why)
             continue
@@ -904,7 +1067,7 @@ def _dimension(
 
 
 def _dimensions(
-    ctx: Context, sketch: Sketch, drawable: list[SketchEntity]
+    ctx: Context, sketch: Sketch, drawable: list[SketchEntity], points: list[_Point]
 ) -> tuple[list[str], DimensionTally]:
     """Apply this sketch's Fusion dimensions: the typed ones by entity, then the ones only ezf3d sees.
 
@@ -913,7 +1076,6 @@ def _dimensions(
     """
     tally = DimensionTally()
     warnings: list[str] = []
-    points = _engine_points(ctx, sketch)
     placed = _Placed()
     groups: dict[str, list] = {}
     for d in sketch.typed_dimensions:
@@ -939,20 +1101,18 @@ def _dimensions(
             continue
         warnings += _typed(ctx, sketch, dims, points, placed, tally)
     typed = {d.parameter for s in ctx.design.sketches.values() for d in s.typed_dimensions if not d.foreign}
+    heights = {e.geometry.get("height_param") for e in sketch.entities if e.kind == "text"}
     for p in sketch.dimensions:
         if p.name in typed:
             continue
-        if p.role.startswith("C-Pattern"):
-            # A sketch pattern's count or angle: a parameter of the sketch, not a dimension of it.
+        if _PATTERN_ROLE.match(p.role):
+            # A sketch pattern's count or extent: a parameter of the sketch, not a dimension of it.
             tally.pattern_parameters += 1
-            warnings.append(f"sketch pattern parameter {p.name} ({p.role} = {p.expression}) not rebuilt")
             continue
+        if p.name in heights:
+            continue  # the text follows it already
         warnings += _dimension(ctx, drawable, points, placed, p, tally)
     return warnings, tally
-
-
-# How far a text's outline may be from Fusion's, as a share of its larger side, and be the same font.
-OUTLINE_SHARE = 5e-3
 
 
 def _draw_text(ctx: Context, e: SketchEntity) -> tuple[dict, list[str]]:
@@ -979,13 +1139,14 @@ def _draw_text(ctx: Context, e: SketchEntity) -> tuple[dict, list[str]]:
         **{k: g[k] for k in ("bold", "italic", "align", "vertical_align") if g.get(k)},
     }
     height = named_length(ctx, g.get("height_param"), g["height"]) or f"{g['height']:.10g} mm"
-    low, high = _text_box(ctx, {**params, "height": height})
-    wide, tall = high[0] - low[0], high[1] - low[1]
     u0, v0, u1, v1 = g["box"]
-    scale = (u1 - u0 + v1 - v0) / (wide + tall)
-    warnings = []
-    off = max(abs(wide * scale - (u1 - u0)), abs(tall * scale - (v1 - v0)))
-    if off > OUTLINE_SHARE * max(u1 - u0, v1 - v0):
+    side = (u1 - u0, v1 - v0)
+    params["font"], (low, high), warnings = fonts.drawn(
+        params["font"], lambda font: _text_box(ctx, {**params, "font": font, "height": height}), side
+    )
+    wide, tall = high[0] - low[0], high[1] - low[1]
+    scale, off = fonts.scaled((low, high), side)
+    if off > fonts.OUTLINE_SHARE * max(u1 - u0, v1 - v0):
         warnings.append(
             f"text {g['text']!r}: {params['font']} gives another outline here than in Fusion, "
             f"{wide * scale:.4g} x {tall * scale:.4g} mm against {u1 - u0:.4g} x {v1 - v0:.4g}"
@@ -1089,15 +1250,32 @@ def build_sketch(sketch: Sketch, name: str | None, ctx: Context) -> list[str]:
     params = {"plane": followed(ctx, sketch, plane_spec(frame), frame.normal, warnings)}
     if name is not None:
         params["name"] = name
-    # One round trip for the plane and every curve; the engine rolls it all back if one fails.
-    commands = [cmd for cmds in per_entity for cmd in cmds]
+    created = ctx.engine.execute("sketch.create", params)
+    linked = link_projected(ctx, sketch.id, frame, [e for e in drawable if e.derived])
+    ctx.curve_ids.update({entity: (cid,) for entity, cid in linked.items()})
+    # What a pattern makes is not drawn: its copies come from its seeds, once those are there.
+    by_id = {e.id: e for e in sketch.entities}
+    patterns = [c for c in sketch.constraints if c.kind in KINDS]
+    copied = set().union(*(copies(c) for c in patterns)) - linked.keys()
+    waiting = [(e, cmds) for e, cmds in zip(drawable, per_entity) if e.id not in linked]
+    drawn = [(e, cmds) for e, cmds in waiting if e.id not in copied]
+    # One round trip for every curve that is drawn; a refusal is the caller's, who rolls the sketch back.
+    commands = [cmd for _, cmds in drawn for cmd in cmds]
     commands += [{"command": "sketch.text", "params": text} for _, text in texts]
-    results = ctx.engine.batch([{"command": "sketch.create", "params": params}] + commands)
-    created = results[0]
-    at = 1
-    for e, cmds in zip(drawable, per_entity):
-        outs, at = results[at : at + len(cmds)], at + len(cmds)
+    results = ctx.engine.batch(commands) if commands else []
+    for e, cmds in drawn:
+        outs, results = results[: len(cmds)], results[len(cmds) :]
         ctx.curve_ids[e.id] = tuple(out["created"]["curves"][0] for out in outs)
+    for c in patterns:
+        why = make_pattern(ctx, created["name"], c, by_id)
+        if why is None:
+            continue
+        warnings.append(f"constraint {c.kind} not applied, its copies are drawn as they are: {why}")
+        for e, cmds in waiting:
+            if e.id in copies(c) and e.id not in ctx.curve_ids:
+                outs = ctx.engine.batch(cmds)
+                ctx.curve_ids[e.id] = tuple(out["created"]["curves"][0] for out in outs)
+    for e, cmds in waiting:
         if len(cmds) > 1:
             warnings.append(
                 f"{e.kind} {e.id.rsplit('/', 1)[-1]} drawn as {len(cmds)} Bézier segments "
@@ -1114,29 +1292,29 @@ def build_sketch(sketch: Sketch, name: str | None, ctx: Context) -> list[str]:
         if e.construction and e.kind not in ("line", "circle", "arc"):
             drawn = ", ".join(ctx.curve_ids[e.id])
             warnings.append(f"construction {e.kind} {drawn} drawn as normal geometry")
-    for (e, text), out in zip(texts, results[at:]):
+    for (e, text), out in zip(texts, results):
         ctx.curve_ids[e.id] = tuple(out["created"]["curves"])
         warnings.append(f"text {text['text']!r} drawn live in {text['font']}, {text['height']}")
-    warnings += _fix_derived(ctx, drawable)
+    warnings += _fix_derived(ctx, [e for e in drawable if e.id not in linked])
+    points = _engine_points(ctx, sketch)
+    points += _draw_points(ctx, sketch, points)
     for c in sketch.constraints:
         if c.kind in ("horizontal", "vertical"):
             cid, why = _one_curve(ctx, c.definition.get("entity", ""))
             if cid is None:
                 warnings.append(f"constraint {c.kind} skipped: entity {why}")
                 continue
-            try:
-                ctx.engine.execute("sketch.constraint.horizontal_vertical", {"line": cid, "mode": c.kind})
-            except CommandRefused as exc:
-                warnings.append(f"constraint {c.kind} on {cid} refused: {exc.message}")
+            command = "sketch.constraint.horizontal_vertical"
+            warnings += _constrain(ctx, c.kind, command, {"line": cid, "mode": c.kind})
         elif c.kind in _PAIRED:
             warnings += _paired(ctx, c)
-        elif c.kind == "midpoint":
-            warnings += _midpoint(ctx, sketch, c)
-        elif c.kind == "coincident_loci":
-            warnings.append(_coincident_loci(sketch, c))
-        elif c.kind != "coincident":  # coincident is implicit: sketch.line connects shared points
+        elif c.kind in _ON_POINTS:
+            warnings += _ON_POINTS[c.kind](ctx, sketch, points, c)
+        elif c.kind == "equal_many":
+            warnings += _equal_many(ctx, c)
+        elif c.kind not in KINDS:  # a pattern was made with the curves it repeats
             warnings.append(f"constraint {c.kind} not supported yet")
-    said, tally = _dimensions(ctx, sketch, drawable)
+    said, tally = _dimensions(ctx, sketch, drawable, points)
     warnings += said
     finished = ctx.engine.execute("sketch.finish", {})
     found = finished["profiles"]
@@ -1213,7 +1391,7 @@ def _unbuilt(ctx: Context, sketch: Sketch) -> DimensionTally:
     for p in sketch.dimensions:
         if p.name in typed:
             continue
-        if p.role.startswith("C-Pattern"):
+        if _PATTERN_ROLE.match(p.role):
             tally.pattern_parameters += 1
         else:
             lost += 1

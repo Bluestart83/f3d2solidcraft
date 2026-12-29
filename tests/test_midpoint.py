@@ -57,7 +57,7 @@ def test_a_point_the_drawn_sketch_does_not_have_is_skipped_and_said():
     from f3d2solidcraft.mappers.sketch import _midpoint
 
     said = _midpoint(
-        ctx, sketch, SketchConstraint("midpoint", {"kind": "midpoint", "point": "p", "entity": "l"})
+        ctx, sketch, [], SketchConstraint("midpoint", {"kind": "midpoint", "point": "p", "entity": "l"})
     )
     assert said and "midpoint skipped" in said[0] and "(5.0, 3.0)" in said[0]
 
