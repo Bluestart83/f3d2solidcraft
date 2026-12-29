@@ -28,6 +28,11 @@ ORIGIN_DUST = 1e-9
 APEX_DUST = 1e-6
 # How far from parallel two unit normals may be (the sine between them) and their planes be parallel.
 PARALLEL = 1e-9
+# How much of an arc may run between two connectors. A closer hold is nearer Fusion's walls and gives
+# faces the kernel then fails to join to their neighbours: at 45 degrees, on the one loft read.
+ARC_STEP = math.radians(60.0)
+# The most connectors `solid.loft` takes.
+MAX_CONNECTORS = 64
 
 
 def _apex(sketch: Sketch) -> tuple[float, float]:
@@ -78,10 +83,10 @@ def _corner_connectors(ctx: Context, sections: tuple[LoftSection, ...]) -> list[
     A circle has no corner, so each kernel chooses: SolidCraft pairs a corner with the point of the
     circle in the same direction from the middle. Read off the ruled face of a private design's loft
     (a circle to a slot), Fusion does so for the corner the outline starts at, the start of the first
-    curve the file lists, and spaces the outline along the circle by its length, corners and all. Only
-    the corners are held: the engine runs an arc between two of them by its own parameter, which on
-    that loft leaves the volume 0.08 % off the exact ruled one, and holding the arcs too brought that
-    to 0.01 % but a wall the kernel would no longer join to its neighbour. Empty unless the loft is one full circle and one outline of lines and arcs, on parallel planes.
+    curve the file lists, and spaces the outline along the circle by its length, corners and all.
+    Between two connectors the engine runs an arc by its own parameter, so an arc is held along the way
+    too (`ARC_STEP`): on that loft it took the walls from 0.16 to 0.10 mm of the file's at most. Empty
+    unless the loft is one full circle and one outline of lines and arcs, on parallel planes.
     """
     if len(sections) != 2:
         return []
@@ -117,13 +122,23 @@ def _corner_connectors(ctx: Context, sections: tuple[LoftSection, ...]) -> list[
     if len(circle) != 1 or any(len(d) != 1 for d in drawn):
         return []
     connectors, run = [], 0.0
-    for (curve,), ahead, length in zip(drawn, forward, lengths):
-        along = run / sum(lengths)
-        on_circle = {"curve": circle[0], "at": (start + math.copysign(along, turn)) % 1.0}
-        pair = [on_circle, {"curve": curve, "at": 0 if ahead else 1}]
-        connectors.append(pair if round_ == 0 else pair[::-1])
+    for entity, (curve,), ahead, length in zip(curves, drawn, forward, lengths):
+        pieces = _held(entity)
+        for piece in range(pieces):
+            along = (run + length * piece / pieces) / sum(lengths)
+            on_circle = {"curve": circle[0], "at": (start + math.copysign(along, turn)) % 1.0}
+            pair = [on_circle, {"curve": curve, "at": (piece if ahead else pieces - piece) / pieces}]
+            connectors.append(pair if round_ == 0 else pair[::-1])
         run += length
-    return connectors
+    return connectors if len(connectors) <= MAX_CONNECTORS else []
+
+
+def _held(entity: SketchEntity) -> int:
+    """How many connectors hold a curve of an outline: its start, and one each `ARC_STEP` of an arc."""
+    if entity.kind != "arc":
+        return 1
+    swept = abs(float(entity.geometry["end_angle"]) - float(entity.geometry["start_angle"]))
+    return max(1, math.ceil(swept / ARC_STEP - PARALLEL))
 
 
 def _across(there: Frame, here: Frame, point) -> tuple[float, float]:
