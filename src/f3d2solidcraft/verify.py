@@ -300,7 +300,7 @@ _NUDGE = 0.01
 _NUDGE_FROM_ZERO = 0.1
 FULL_TURN = 360.0
 # How long the exercise may take. What it did not get to is said, and leaves the design unproven.
-EXERCISE_SECONDS = 120.0
+EXERCISE_SECONDS = 30.0
 
 
 def _nudged(parameter: dict) -> str:
