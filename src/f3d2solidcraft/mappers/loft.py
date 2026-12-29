@@ -28,9 +28,10 @@ ORIGIN_DUST = 1e-9
 APEX_DUST = 1e-6
 # How far from parallel two unit normals may be (the sine between them) and their planes be parallel.
 PARALLEL = 1e-9
-# How much of an arc may run between two connectors. A closer hold is nearer Fusion's walls and gives
-# faces the kernel then fails to join to their neighbours: at 45 degrees, on the one loft read.
-ARC_STEP = math.radians(60.0)
+# How much of an arc may run between two connectors. The closer, the nearer Fusion's walls, but some
+# steps give walls the kernel then fails to join to the body beside them: on the one loft read 22.5, 30,
+# 36 and 45 degrees do, and 20 does not.
+ARC_STEP = math.radians(20.0)
 # The most connectors `solid.loft` takes.
 MAX_CONNECTORS = 64
 
@@ -85,7 +86,7 @@ def _corner_connectors(ctx: Context, sections: tuple[LoftSection, ...]) -> list[
     (a circle to a slot), Fusion does so for the corner the outline starts at, the start of the first
     curve the file lists, and spaces the outline along the circle by its length, corners and all.
     Between two connectors the engine runs an arc by its own parameter, so an arc is held along the way
-    too (`ARC_STEP`): on that loft it took the walls from 0.16 to 0.10 mm of the file's at most. Empty
+    too (`ARC_STEP`): on that loft it took the volume from 3e-4 to 1e-5 of Fusion's own measure. Empty
     unless the loft is one full circle and one outline of lines and arcs, on parallel planes.
     """
     if len(sections) != 2:
