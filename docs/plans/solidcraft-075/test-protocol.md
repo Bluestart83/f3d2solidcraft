@@ -43,3 +43,29 @@ only the aggregate (how many verified; features exact / inferred / fallback / fa
 
 `docs/plans/solidcraft-075/report.md`: what changed, suite counts before and after, per-design
 results, remaining gaps with their cause.
+
+## 4. Parameters: does the converted design answer as the Fusion one does
+
+Bodies that match say nothing of the parameters. This is checked in two halves, so that Fusion is
+needed once per design.
+
+    python3 scripts/fusion_parameters.py <design.f3d> --out <references>
+    python3 scripts/parameter_check.py <design.solidcraft> --reference <references> --out <results>
+
+The first runs in the owner's Fusion: it imports the local file into a new document, changes each
+parameter alone from the design's own state (5 %, one more for a count, 0.5 mm or 1 degree from zero, the
+other way round where the first fails), records every body, puts it back, and closes without saving. It
+takes `/tmp/fusion.lock` for each script and does not start while a saved document is open.
+
+The second needs no Fusion. Per parameter: `same`; `same_with_other_faces` (volume, box and centre of mass
+agree, the faces are split otherwise); `placed_otherwise_in_a_free_sketch` (the same matter elsewhere, from
+a sketch Fusion does not hold either); `different`; `no_effect_in_solidcraft`; `rebuild_error`; `missing`;
+`marked_in_fusion` (Fusion itself loses a reference, and the two then differ); `fails_in_both`,
+`fails_in_fusion_only`, `no_effect_in_either`, `driven_in_fusion`. Tolerances: 1 % of the change of volume
+plus 1e-5 of the volume, 0.01 mm on the box and the centre of mass, each a change from its own side's start.
+
+A design is `proven` when at least one parameter was compared and none is different, placed otherwise,
+without effect, in error or missing. A conversion never says so by itself: its report line starts with
+`parametric: not proven against Fusion`.
+
+References of private designs stay outside the repo.

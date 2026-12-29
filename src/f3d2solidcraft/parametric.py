@@ -65,10 +65,14 @@ _LABELS = {
 }
 
 # How far two answers to one change may lie apart. Each is a change from its own side's start, so what
-# the two bodies differ by at the start is not counted twice. The volume's floor is the noise of two
-# kernels measuring one solid; a share of the change itself comes on top.
-VOLUME_FLOOR = 1e-5
-VOLUME_SHARE = 0.01
+# the two bodies differ by at the start is not counted twice.
+# The floor, a share of the body's volume, is the noise of two kernels measuring one solid: the changes
+# that agree do so within 5e-7 of it (measured on 231 parameters of 12 designs, 0.77.0 against Fusion).
+VOLUME_FLOOR = 1e-6
+# What comes on top is a share of the change itself, the one `same_body` allows a whole body: 197 of
+# those 231 are within 1e-4 of Fusion's change.
+VOLUME_SHARE = 1e-3
+# In mm, on the box and the centre of mass, as `same_body`.
 LENGTH = 0.01
 
 
@@ -90,6 +94,8 @@ class Outcome:
     role: str | None = None
     owner: str | None = None
     owner_type: str | None = None
+    #: How far the change of volume is from Fusion's, as a share of it: the most of any body it changes.
+    volume_gap: float | None = None
 
 
 @dataclass
@@ -305,6 +311,23 @@ def _apart(fusion: dict, ours: dict, volume: float, any_faces: bool = False) -> 
     return said
 
 
+def volume_gap(
+    fusion: tuple[list[dict], list[dict]],
+    ours: tuple[list[dict], list[dict]],
+    pairs: list[tuple[int, int]],
+) -> float | None:
+    """How far one change of volume is from Fusion's, as a share of it, or None where none can be told."""
+    (f0, f1), (c0, c1) = fusion, ours
+    if len(f1) != len(f0) or len(c1) != len(c0):
+        return None
+    gaps = []
+    for i, j in pairs:
+        there, here = _shift(f0[i], f1[i])["volume"], _shift(c0[j], c1[j])["volume"]
+        if abs(there) > VOLUME_FLOOR * max(1.0, f0[i].get("volume_mm3") or 0.0):
+            gaps.append(abs(here - there) / abs(there))
+    return max(gaps, default=None)
+
+
 def judge(
     fusion: tuple[list[dict], list[dict] | None],
     ours: tuple[list[dict], list[dict] | None],
@@ -473,6 +496,8 @@ def check_parameters(engine: Engine, saved: Path, reference: dict) -> ParameterC
             ours = None if rows is None else _solids(rows)
             said.result, said.detail = judge((before, after), (start, ours), pairs)
             said.detail = said.detail or error
+            if after is not None and ours is not None:
+                said.volume_gap = volume_gap((before, after), (start, ours), pairs)
             if change.get("unhealthy") and said.result in (DIFFERENT, NO_EFFECT, BUILD_ERROR):
                 said.result = MARKED
             elif said.result == DIFFERENT and row.get("owner") in free and "volume" not in said.detail:
