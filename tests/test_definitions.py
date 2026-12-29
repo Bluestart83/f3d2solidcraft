@@ -29,6 +29,7 @@ from f3d2solidcraft.model import (
     Loft,
     LoftSection,
     Parameter,
+    ProjectionSource,
     RegionPick,
     Sketch,
     SketchConstraint,
@@ -995,3 +996,29 @@ def test_a_region_drawn_coarsely_is_looked_for_as_coarsely():
     assert math.dist(polygon_centroid(list(ring)), exact) > 0.05
     assert _same_place(pick, {"centroid_sketch": list(exact)})
     assert not _same_place(pick, {"centroid_sketch": [exact[0] + 10.0, exact[1]]})
+
+
+def test_a_corner_held_to_a_projected_point_is_told_from_it():
+    """Both are at one place: the corner ends a side, the projected point is on no curve."""
+
+    def point(name, derived):
+        at = {"position": {"u": 10.0, "v": 10.0}}
+        return SketchEntity(name, "point", False, at, derived=derived)
+
+    entities = [*_square("a", 0, 0, 10), point("corner", False), point("vertex", True)]
+    design = _design(_extrude(), [_sketch("a", *entities)])
+    side = {"type": "SketchLine", "start": [10.0, 0.0], "end": [10.0, 10.0]}
+    held = {
+        "type": "CoincidentConstraint",
+        "point": {"type": "SketchPoint", "at": [10.0, 10.0], "of": [side]},
+        "entity": {"type": "SketchPoint", "at": [10.0, 10.0], "of": []},
+    }
+    source = {"type": "BRepVertex", "in_root": False, "point": [10.0, 10.0, 3.0]}
+    data = _sidecar({"operation": "new_body"})
+    data["sketches"][0] |= {"constraints": [held], "projected": [{**held["entity"], "source": source}]}
+    laid = definitions.overlay(design, data).sketches["a"]
+    assert [c.definition for c in laid.constraints] == [
+        {"kind": "coincident", "entities": ["corner", "vertex"]}
+    ]
+    told = {e.id: e.source for e in laid.entities if e.source is not None}
+    assert told == {"vertex": ProjectionSource("vertex", (10.0, 10.0, 3.0))}

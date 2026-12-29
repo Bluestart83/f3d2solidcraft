@@ -309,6 +309,8 @@ def _same(wanted: _Marks, seen: _Marks) -> bool:
     if not near(wanted.middle, ((a0[0] + a1[0]) / 2, (a0[1] + a1[1]) / 2)):
         return near(wanted.middle, seen.middle)
     run = math.dist(a0, a1)
+    if run <= SOURCE_TOLERANCE:
+        return False
     along = [(b - a) / run for a, b in zip(a0, a1)]
     out = [b - a for a, b in zip(a0, seen.middle)]
     off = abs(out[0] * along[1] - out[1] * along[0])

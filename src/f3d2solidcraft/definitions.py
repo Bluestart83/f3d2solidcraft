@@ -721,9 +721,13 @@ def _found(sketch: Sketch, shape: dict | None) -> str | None:
         return None
     if shape.get("type") == _ORIGIN:
         return _ORIGIN
-    alike = [e.id for e in sketch.entities if _alike(e, shape)]
-    # Points at one place are one point once drawn: the engine joins them, so any of them names it.
-    return alike[0] if len(alike) == 1 or (alike and shape["type"] == "SketchPoint") else None
+    alike = [e for e in sketch.entities if _alike(e, shape)]
+    if shape["type"] == "SketchPoint" and len(alike) > 1:
+        # Points at one place are one point once drawn, but for a projected one: it is on no curve, and
+        # what a curve's end is held to.
+        alone = not shape.get("of")
+        alike = ([e for e in alike if e.derived is alone] or alike)[:1]
+    return alike[0].id if len(alike) == 1 else None
 
 
 def _alike(entity: SketchEntity, shape: dict) -> bool:
