@@ -253,3 +253,14 @@ def test_a_polygon_stays_regular_when_one_size_changes(tools):
     lengths = [math.dist(c["start_at"], c["end_at"]) for c in drawn.values()]
     assert lengths == pytest.approx([6] * 6)
     assert [w for w in warnings if "construction circle" in w]
+
+
+def test_a_constraint_that_would_move_the_sketch_is_left_out_and_the_others_kept(tools):
+    """The file has the sketch solved: a record that disagrees with it was read wrong."""
+    entities = [_line("sloped", (0, 0), (10, 4)), _line("flat", (0, 8), (10, 8))]
+    constraints = [_held("horizontal", entity="sloped"), _held("horizontal", entity="flat")]
+    drawn, dof, warnings = _changed(tools, entities, constraints, [], {}, {})
+    assert drawn["sloped"]["end_at"] == pytest.approx([10, 4])
+    assert [w for w in warnings if "it moves the sketch" in w]
+    free = _changed(tools, entities, [], [], {}, {})[1]
+    assert dof == free - 1

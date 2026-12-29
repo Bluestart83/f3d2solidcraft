@@ -1,11 +1,22 @@
 """A projected curve follows the edge or the sketch curve it is projected from."""
 
+import dataclasses
+
 import pytest
 
 from f3d2solidcraft.engine import Engine
 from f3d2solidcraft.mappers import Context
+from f3d2solidcraft.mappers.params import add_parameters
 from f3d2solidcraft.mappers.sketch import build_sketch
-from f3d2solidcraft.model import Design, Frame, Sketch, SketchConstraint, SketchEntity
+from f3d2solidcraft.model import (
+    Design,
+    Frame,
+    Parameter,
+    Sketch,
+    SketchConstraint,
+    SketchDimension,
+    SketchEntity,
+)
 
 
 def _frame(z):
@@ -134,3 +145,32 @@ def test_a_projected_point_with_no_source_stays_where_it_is(tools):
         ctx, _ = _built(eng, _sketch("s", 0.0, entities, (held, level)))
         assert _curve(eng, ctx, "s", "l")["start_at"] == pytest.approx([2, 1])
         assert eng.query("sketch.solve", {"sketch": "s"})["dof"] == 1
+
+
+@pytest.mark.parametrize("ends", [((20, 0), (20, 10)), ((20, 10), (20, 0))], ids=["one way", "the other"])
+def test_the_ends_of_a_projected_line_are_told_apart_whichever_way_it_runs(tools, ends):
+    """The engine's copy runs as the edge does, not as the file's line: its `start` can be the file's end."""
+    with Engine(tools.solidcraft_cli) as eng:
+        eng.new_design()
+        eng.execute("solid.box", {"length": 20, "width": 10, "height": 5, "corner": [0, 0, 0]})
+        entities = (
+            _line("edge", *ends, derived=True),
+            _line("l", (0, 14), (30, 14)),
+            _corner("top", 20, 10, derived=False),
+        )
+        level = SketchConstraint("horizontal", {"kind": "horizontal", "entity": "l"})
+        sketch = _sketch("s", 5.0, entities, (level,))
+        size = SketchDimension("distance", "d1", {"entities": ["top", "l"]})
+        sketch = dataclasses.replace(sketch, typed_dimensions=(size,))
+        design = Design(
+            source="",
+            parameters=[Parameter("d1", "4 mm", "", "mm", 4.0)],
+            sketches={"s": sketch},
+            features=[],
+            bodies=[],
+        )
+        ctx = Context(eng, design, {}, {}, {}, {"b": "Body1"}, {})
+        add_parameters(ctx)
+        build_sketch(sketch, "s", ctx)
+        eng.execute("parameters.change", {"name": "fusion_d1", "expression": "6 mm"})
+        assert _curve(eng, ctx, "s", "l")["start_at"][1] == pytest.approx(16)

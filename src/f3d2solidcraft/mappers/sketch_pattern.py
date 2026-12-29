@@ -46,7 +46,7 @@ def make_pattern(
     # Read off the sketch: past some size the reply only counts the curves it made.
     there = [r for r in _curves(ctx, name) if r["id"] not in before]
     wanted = [entities[e] for e in copies(c) if e in entities and entities[e].kind != "point"]
-    found = {e.id: [r["id"] for r in there if _is(e, r)] for e in wanted}
+    found = {e.id: [r["id"] for r in there if is_drawn(e, r, _COPY)] for e in wanted}
     if len(there) != len(wanted) or any(len(ids) != 1 for ids in found.values()):
         ctx.engine.undo()
         return "SolidCraft's copies are not where the file has them"
@@ -96,16 +96,16 @@ def _linear(ctx: Context, pattern: dict) -> dict | None:
     return out
 
 
-def _is(e: SketchEntity, drawn: dict) -> bool:
-    """Whether a curve as `sketch.inspect` gives it is this one of the file's."""
+def is_drawn(e: SketchEntity, drawn: dict, within: float) -> bool:
+    """Whether a curve as `sketch.inspect` gives it is this one of the file's, whichever way it runs."""
     g = e.geometry
 
     def near(a, b) -> bool:
-        return a is not None and b is not None and math.dist(a, b) <= _COPY
+        return a is not None and b is not None and math.dist(a, b) <= within
 
     if e.kind == "circle":
         same = drawn["type"] == "circle" and near(drawn.get("center_at"), _uv(g["center"]))
-        return same and abs(drawn["radius"] - float(g["radius"])) <= _COPY
+        return same and abs(drawn["radius"] - float(g["radius"])) <= within
     if e.kind == "line":
         a, b = _uv(g["start"]), _uv(g["end"])
     elif e.kind == "arc" and near(drawn.get("center_at"), _uv(g["center"])):

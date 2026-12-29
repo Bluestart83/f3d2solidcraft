@@ -95,6 +95,9 @@ class Context:
     # it: a pattern of features names what it repeats by those entries' names, which the engine
     # chooses for a feature built without one (a fillet is `Fillet1`, whatever Fusion called it).
     timeline_of: dict[int, tuple[int, ...]] = field(default_factory=dict)
+    # Set while a sketch is constrained one step at a time: whether its curves have left where the file
+    # has them (`sketch._hold`).
+    sketch_moved: Callable[[], bool] | None = None
     # The parameters that measure where a face or an edge of a rebuilt body is (`following._level`).
     levels: dict[tuple, str] = field(default_factory=dict)
 

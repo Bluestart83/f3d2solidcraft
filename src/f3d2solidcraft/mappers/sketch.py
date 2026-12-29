@@ -22,7 +22,7 @@ from f3d2solidcraft.mappers.components import holder_of, placed_frame
 from f3d2solidcraft.mappers.following import followed
 from f3d2solidcraft.mappers.params import embedded, named_length, negated
 from f3d2solidcraft.mappers.projected import link_point, link_projected
-from f3d2solidcraft.mappers.sketch_pattern import KINDS, copies, make_pattern
+from f3d2solidcraft.mappers.sketch_pattern import KINDS, copies, is_drawn, make_pattern
 from f3d2solidcraft.model import Feature, Frame, Sketch, SketchEntity
 
 
@@ -264,11 +264,7 @@ def _paired(ctx: Context, c) -> list[str]:
             if cid is None
         )
         return [f"constraint {c.kind} skipped: {missing}"]
-    try:
-        ctx.engine.execute(_PAIRED[c.kind], {"a": first, "b": second})
-    except CommandRefused as exc:
-        return [f"constraint {c.kind} on {first}/{second} refused: {exc.message}"]
-    return []
+    return _constrain(ctx, c.kind, _PAIRED[c.kind], {"a": first, "b": second})
 
 
 def _midpoint(ctx: Context, sketch: Sketch, points: list[_Point], c) -> list[str]:
@@ -292,9 +288,18 @@ def _midpoint(ctx: Context, sketch: Sketch, points: list[_Point], c) -> list[str
     return _constrain(ctx, "midpoint", "sketch.constraint.midpoint", {"point": point.id, "line": line})
 
 
+def _send(ctx: Context, command: str, params: dict) -> object:
+    """Run a sketch command; where the sketch is watched, take back one that moves it and say so."""
+    out = ctx.engine.execute(command, params)
+    if ctx.sketch_moved is not None and ctx.sketch_moved():
+        ctx.engine.undo()
+        raise CommandRefused(command, "it moves the sketch away from where the file has it")
+    return out
+
+
 def _constrain(ctx: Context, kind: str, command: str, params: dict) -> list[str]:
     try:
-        ctx.engine.execute(command, params)
+        _send(ctx, command, params)
     except CommandRefused as exc:
         named = "/".join(str(v) for v in params.values())
         return [f"constraint {kind} on {named} refused: {exc.message}"]
@@ -464,6 +469,8 @@ def _size(e: SketchEntity) -> float | None:
 # more than one place could be it, is placed as a reference without its parameter (`_reference`): its
 # value is right, but a parameter change would move whichever place was guessed.
 
+# How far a constrained curve may be from where the file has it, in mm, before it has moved.
+MOVED = 1e-3
 # How near a point of the file must sit to one of SolidCraft's to be that point, in sketch millimetres.
 POINT_TOLERANCE = 1e-6
 # Points closer than this are one point to the engine: it joins every point it draws onto one already
@@ -534,11 +541,33 @@ class _Placed:
     pairs: set[tuple[str, frozenset[str]]] = field(default_factory=set)
 
 
-def _engine_points(ctx: Context, sketch: Sketch) -> list[_Point]:
+def _turned(ctx: Context, name: str, entities: list[SketchEntity]) -> set[str]:
+    """The curves the engine has running the other way round from the file's.
+
+    What it draws starts where it is told to; what it projects or repeats starts where its source does.
+    """
+    curves = {c["id"]: c for c in ctx.engine.query("sketch.inspect", {"sketch": name})["curves"]}
+    out = set()
+    for e in entities:
+        if e.kind not in ("line", "arc"):
+            continue
+        g, there = e.geometry, curves[ctx.curve_ids[e.id][0]]
+        if e.kind == "line":
+            start = _uv(g["start"])
+        else:
+            (cx, cy), r, a = _uv(g["center"]), float(g["radius"]), float(g["start_angle"])
+            start = [cx + r * math.cos(a), cy + r * math.sin(a)]
+        if math.dist(there["start_at"], start) > math.dist(there["end_at"], start):
+            out.add(e.id)
+    return out
+
+
+def _engine_points(ctx: Context, sketch: Sketch, turned: set[str]) -> list[_Point]:
     """Every point SolidCraft has in this sketch, with where it is: the origin first, then in drawing order.
 
     Named the way `sketch.dimension` takes them (`origin`, `l3.start`, `a1.center`). A curve drawn as
-    several Bézier segments has no single point to name and is left out, as `_one_curve` leaves it.
+    several Bézier segments has no single point to name and is left out, as `_one_curve` leaves it. The
+    ends of one of `turned` are named the other way round.
     """
     points: list[_Point] = [("origin", (0.0, 0.0))]
     for e in sketch.entities:
@@ -546,8 +575,9 @@ def _engine_points(ctx: Context, sketch: Sketch) -> list[_Point]:
         if cid is None:
             continue
         g = e.geometry
+        first, last = ("end", "start") if e.id in turned else ("start", "end")
         if e.kind == "line":
-            points += [(f"{cid}.start", tuple(_uv(g["start"]))), (f"{cid}.end", tuple(_uv(g["end"])))]
+            points += [(f"{cid}.{first}", tuple(_uv(g["start"]))), (f"{cid}.{last}", tuple(_uv(g["end"])))]
         elif e.kind == "circle":
             points.append((f"{cid}.center", tuple(_uv(g["center"]))))
         elif e.kind == "arc":
@@ -555,8 +585,8 @@ def _engine_points(ctx: Context, sketch: Sketch) -> list[_Point]:
             a0, a1 = float(g["start_angle"]), float(g["end_angle"])
             points += [
                 (f"{cid}.center", (cx, cy)),
-                (f"{cid}.start", (cx + r * math.cos(a0), cy + r * math.sin(a0))),
-                (f"{cid}.end", (cx + r * math.cos(a1), cy + r * math.sin(a1))),
+                (f"{cid}.{first}", (cx + r * math.cos(a0), cy + r * math.sin(a0))),
+                (f"{cid}.{last}", (cx + r * math.cos(a1), cy + r * math.sin(a1))),
             ]
     return points
 
@@ -876,7 +906,7 @@ def _apply(
     params = {"entities": ids, "type": kind}
     params |= {"driven": True} if driven else {"value": expression, "if_redundant": "driven"}
     try:
-        out = ctx.engine.execute("sketch.dimension", params)
+        out = _send(ctx, "sketch.dimension", params)
     except CommandRefused as exc:
         raise _refused(kind, refs, exc) from None
     _place(placed, kind, refs)
@@ -1264,6 +1294,63 @@ def _name(feature: Feature, ctx: Context) -> str:
     )
 
 
+def _constraints(ctx: Context, sketch: Sketch, points: list[_Point]) -> list[str]:
+    warnings: list[str] = []
+    for c in sketch.constraints:
+        if c.kind in ("horizontal", "vertical"):
+            cid, why = _one_curve(ctx, c.definition.get("entity", ""))
+            if cid is None:
+                warnings.append(f"constraint {c.kind} skipped: entity {why}")
+                continue
+            command = "sketch.constraint.horizontal_vertical"
+            warnings += _constrain(ctx, c.kind, command, {"line": cid, "mode": c.kind})
+        elif c.kind in _PAIRED:
+            warnings += _paired(ctx, c)
+        elif c.kind in _ON_POINTS:
+            warnings += _ON_POINTS[c.kind](ctx, sketch, points, c)
+        elif c.kind == "equal_many":
+            warnings += _equal_many(ctx, c)
+        elif c.kind not in KINDS:  # a pattern was made with the curves it repeats
+            warnings.append(f"constraint {c.kind} not supported yet")
+    return warnings
+
+
+def _hold(
+    ctx: Context, sketch: Sketch, name: str, drawable: list[SketchEntity], points: list[_Point]
+) -> tuple[list[str], DimensionTally]:
+    """Apply the sketch's constraints and dimensions, and leave its curves where the file has them.
+
+    They describe a sketch already solved, so none of them can move it: one that does was read wrong or
+    finds the engine's solver another solution. All are sent, then the sketch is looked at once. If it
+    has moved they are taken back and sent again one by one, and the ones that move it are left out.
+    """
+
+    def drawn() -> dict:
+        return ctx.engine.query("sketch.inspect", {"sketch": name})
+
+    def moved() -> bool:
+        there = {c["id"]: c for c in drawn()["curves"]}
+        single = [(e, ctx.curve_ids[e.id]) for e in drawable if e.kind in ("line", "arc", "circle")]
+        return any(len(ids) == 1 and not is_drawn(e, there[ids[0]], MOVED) for e, ids in single)
+
+    def apply() -> tuple[list[str], DimensionTally]:
+        said = _constraints(ctx, sketch, points)
+        dimensions, tally = _dimensions(ctx, sketch, drawable, points)
+        return said + dimensions, tally
+
+    before = len(drawn()["constraints"])
+    said, tally = apply()
+    if not moved():
+        return said, tally
+    while len(drawn()["constraints"]) > before:
+        ctx.engine.undo()
+    ctx.sketch_moved = moved
+    try:
+        return apply()
+    finally:
+        ctx.sketch_moved = None
+
+
 def build_sketch(sketch: Sketch, name: str | None, ctx: Context) -> list[str]:
     """Draw one sketch record under `name`, register it, and return its warnings.
 
@@ -1366,26 +1453,12 @@ def build_sketch(sketch: Sketch, name: str | None, ctx: Context) -> list[str]:
         ctx.curve_ids[e.id] = tuple(out["created"]["curves"])
         warnings.append(f"text {text['text']!r} drawn live in {text['font']}, {text['height']}")
     warnings += _fix_derived(ctx, [e for e in drawable if e.id not in linked])
-    points = _engine_points(ctx, sketch)
+    placed_by_engine = [e for e in drawable if e.id in linked or e.id in copied]
+    turned = _turned(ctx, created["name"], placed_by_engine) if placed_by_engine else set()
+    points = _engine_points(ctx, sketch, turned)
     points += _join_free_ends(ctx, created["name"], drawable, points)
     points += _draw_points(ctx, sketch, frame, points)
-    for c in sketch.constraints:
-        if c.kind in ("horizontal", "vertical"):
-            cid, why = _one_curve(ctx, c.definition.get("entity", ""))
-            if cid is None:
-                warnings.append(f"constraint {c.kind} skipped: entity {why}")
-                continue
-            command = "sketch.constraint.horizontal_vertical"
-            warnings += _constrain(ctx, c.kind, command, {"line": cid, "mode": c.kind})
-        elif c.kind in _PAIRED:
-            warnings += _paired(ctx, c)
-        elif c.kind in _ON_POINTS:
-            warnings += _ON_POINTS[c.kind](ctx, sketch, points, c)
-        elif c.kind == "equal_many":
-            warnings += _equal_many(ctx, c)
-        elif c.kind not in KINDS:  # a pattern was made with the curves it repeats
-            warnings.append(f"constraint {c.kind} not supported yet")
-    said, tally = _dimensions(ctx, sketch, drawable, points)
+    said, tally = _hold(ctx, sketch, created["name"], drawable, points)
     warnings += said
     finished = ctx.engine.execute("sketch.finish", {})
     found = finished["profiles"]
