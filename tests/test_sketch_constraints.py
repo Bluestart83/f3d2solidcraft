@@ -264,3 +264,26 @@ def test_a_constraint_that_would_move_the_sketch_is_left_out_and_the_others_kept
     assert [w for w in warnings if "it moves the sketch" in w]
     free = _changed(tools, entities, [], [], {}, {})[1]
     assert dof == free - 1
+
+
+def test_an_offset_of_a_closed_outline_is_one_dimension_and_nothing_to_warn_of(tools):
+    """With the corners joined, the first distances settle the last ones."""
+
+    def outline(prefix, low, high):
+        corners = [(low, low), (high, low), (high, high), (low, high)]
+        return [_line(f"{prefix}{i}", corners[i], corners[(i + 1) % 4]) for i in range(4)]
+
+    entities = outline("s", 0, 10) + outline("r", 2, 8)
+    pairs = [{"source": f"s{i}", "result": f"r{i}"} for i in range(4)]
+    drawn, _, warnings = _changed(
+        tools,
+        entities,
+        [_held("fixed", entity=f"s{i}") for i in range(4)],
+        [SketchDimension("offset", "d1", {"kind": "offset", "pairs": pairs})],
+        {"d1": 2.0},
+        {"d1": 3.0},
+    )
+    assert sorted(c["start_at"] for n, c in drawn.items() if n.startswith("r")) == [
+        pytest.approx(p) for p in ([3, 3], [3, 7], [7, 3], [7, 7])
+    ]
+    assert not [w for w in warnings if "dimension" in w]

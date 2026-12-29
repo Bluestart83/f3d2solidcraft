@@ -965,13 +965,17 @@ def _offset(
         raise _Skipped("the file does not say what it measures")
     for refs in curves:  # all checked before the first is sent: half an offset is not one
         _checked(ctx, d.parameter, "distance", list(refs))
-    before, said = tally.applied, []
+    applied, measured, said, repeated = tally.applied, tally.reference, [], []
     for source, result in curves:
         kind = "parallel" if source.entity.kind == "line" else "concentric"
         said += _constrain(ctx, kind, _PAIRED[kind], {"a": source.id, "b": result.id})
-        said += _apply(ctx, d.parameter, "distance", [source, result], placed, tally, d.driven)
-    tally.applied = before + (tally.applied > before)  # one dimension of Fusion's, however many here
-    return said
+        repeated += _apply(ctx, d.parameter, "distance", [source, result], placed, tally, d.driven)
+    # One dimension of Fusion's, however many here: once one drives, the corners can settle the others.
+    if tally.applied > applied:
+        tally.applied, tally.reference = applied + 1, measured
+        return said
+    tally.reference = measured + 1
+    return said + repeated
 
 
 def _typed(
