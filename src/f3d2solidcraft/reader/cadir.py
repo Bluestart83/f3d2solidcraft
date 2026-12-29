@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import math
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from f3d2solidcraft.model import (
@@ -1198,6 +1198,9 @@ def _model_parameters(model: dict) -> dict[str, ModelParameter]:
             expression=p["expression"] if isinstance(p.get("expression"), str) else "",
             kind=kind if isinstance(kind, str) else "",
             value=_number(value.get("value")),
+            refs=tuple(str(r) for r in p.get("refs") or []),
+            role=p.get("role") or "",
+            unit=p.get("unit") or "",
         )
     return out
 
@@ -1384,11 +1387,21 @@ def parse_records(data: dict) -> CadirParts:
     bodies = [
         Body(b["id"], bool(b.get("visible", True)), b.get("name") or None) for b in model.get("bodies", [])
     ]
+    # A feature's own parameters, by cadmpeg's owner: the same rule places a sketch's below.
+    of_feature: dict[str, list[str]] = {}
+    for p in parameters.values():
+        if p.owner is not None and not _foreign(p.id):
+            of_feature.setdefault(p.owner, []).append(p.name)
+    named = [f for f in raw_features if "name" in f]
+    features = [
+        replace(feature, parameters=tuple(of_feature.get(str(f.get("id")), ())))
+        for f, feature in zip(named, features)
+    ]
     # Which sketch each feature holds, read or derived the same way `Feature.sketch` is, so a
     # parameter's owner names a sketch.
     holds = {
         str(f.get("id")): sketch
-        for f, feature in zip((f for f in raw_features if "name" in f), features)
+        for f, feature in zip(named, features)
         if (sketch := feature.sketch) is not None
     }
     owned: dict[str, list[str]] = {}

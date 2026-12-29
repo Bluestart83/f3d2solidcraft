@@ -110,6 +110,9 @@ class ModelParameter:
     expression: str
     kind: str  # length | angle | … as cadmpeg types the value; empty when it does not say
     value: float | None  # cadmpeg's own number: millimetres for a length, radians for an angle
+    refs: tuple[str, ...] = ()  # the parameters `expression` names as $0, $1, ..., by id
+    role: str = ""  # what it is to its owner, in Fusion's word: AlongDistance, Radius, countU, ...
+    unit: str = ""  # the unit the user reads it in; empty for a plain number
 
 
 @dataclass(frozen=True)

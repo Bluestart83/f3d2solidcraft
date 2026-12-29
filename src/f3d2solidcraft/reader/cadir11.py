@@ -2285,11 +2285,16 @@ def _parameter(p: dict) -> dict:
     expression = _dict(_tagged(dv)[1]).get("text") if definition == "expression" else None
     _, cached = _tagged(p.get("value"))
     owner_kind, owner = _tagged(p.get("owner"))
+    _, role = _tagged(_tagged(_dict(p.get("source_settings")).get("f3d:role"))[1])
+    units = [_dict(u) for u in _list(p.get("unit"))]
     return {
         "id": p.get("id"),
         "name": p.get("name"),
         "owner": owner if owner_kind == "feature" else None,
         "expression": expression if isinstance(expression, str) else "",
+        "refs": [_tagged(_dict(r).get("target"))[1] for r in _list(_dict(_tagged(dv)[1]).get("refs"))],
+        "role": role if isinstance(role, str) else "",
+        "unit": units[0].get("symbol") if len(units) == 1 and units[0].get("power") == 1 else "",
         "value": {"kind": quantity, "value": cached},
     }
 
