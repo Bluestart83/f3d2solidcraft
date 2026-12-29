@@ -15,7 +15,7 @@ from pathlib import Path
 
 from f3d2solidcraft.engine import CommandRefused, Engine, EngineError
 from f3d2solidcraft.fallback import same_body
-from f3d2solidcraft.mappers.params import solidcraft_name
+from f3d2solidcraft.mappers.params import embedded, solidcraft_name
 
 # What each change turned out to be, the strings of the report.
 SAME = "same"
@@ -83,6 +83,8 @@ class Counterpart:
     presence: str
     name: str | None = None
     negated: bool = False
+    #: Where its formula is one term of a longer expression, that term as it is written there.
+    term: str = ""
 
 
 @dataclass
@@ -218,6 +220,11 @@ def counterparts(parameters: list[dict], listed: list[dict]) -> dict[str, Counte
                 taken.add(same[0]["name"])
                 negated = _plain(same[0]["expression"]) != wanted
                 out[row["name"]] = Counterpart(AS_FORMULA, same[0]["name"], negated)
+                continue
+            term = embedded(written(row["expression"]))
+            part = named_as(row, [p for p in inputs if p.get("input") in labels and term in p["expression"]])
+            if len(part) == 1:
+                out[row["name"]] = Counterpart(AS_FORMULA, part[0]["name"], term=term)
                 continue
         found = number_of(row)
         if found is None:
@@ -493,7 +500,10 @@ def check_parameters(engine: Engine, saved: Path, reference: dict) -> ParameterC
             continue
         value = -change["value"] if there.negated else change["value"]
         try:
-            rows, error = _answer(engine, there.name, _expression(value, row["unit"]), healthy)
+            asked = _expression(value, row["unit"])
+            if there.term:
+                asked = shown[there.name].replace(there.term, f"({asked})", 1)
+            rows, error = _answer(engine, there.name, asked, healthy)
             ours = None if rows is None else _solids(rows)
             said.result, said.detail = judge((before, after), (start, ours), pairs)
             said.detail = said.detail or error

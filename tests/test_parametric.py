@@ -200,3 +200,22 @@ def test_a_free_sketch_that_places_the_same_matter_elsewhere_is_told_apart(tools
     check = _check(tools, _saved_box(tools, tmp_path, "fusion_d1"), reference)
     assert check.counts() == {parametric.LOOSE: 1}
     assert not check.proven
+
+
+def test_a_formula_that_is_one_term_of_a_longer_place_is_found_there():
+    """A plane whose base is off the origin: its offset is that place plus Fusion's own formula."""
+    listed = [
+        {"name": "Deep", "source": "user", "expression": "3 mm", "value": 3.0, "uses": []},
+        {
+            "name": "d1",
+            "source": "feature",
+            "expression": "37.5 mm + (-Deep)",
+            "value": 34.5,
+            "uses": ["Deep"],
+            "feature": "Plane1",
+            "input": "Offset",
+        },
+    ]
+    row = _parameter("d4", -3.0, expression="-Deep", role="AlongDistance", owner="Plane1")
+    found = parametric.counterparts([_parameter("Deep", 3.0), row], listed)
+    assert found["d4"] == parametric.Counterpart(parametric.AS_FORMULA, "d1", term="(-Deep)")
