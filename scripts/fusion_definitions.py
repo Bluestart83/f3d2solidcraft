@@ -392,8 +392,31 @@ def _items(timeline) -> list:
     return [found[i] for i in sorted(found)]
 
 
+def _bodies(design) -> list[dict]:
+    """Every body of the finished design as Fusion measures it, at the precision the converter compares."""
+    out = []
+    for component in _collection(design.allComponents):
+        for body in _collection(component.bRepBodies):
+            box = _try(lambda b=body: b.preciseBoundingBox) or _try(lambda b=body: b.boundingBox)
+            measured = _try(lambda b=body: b.getPhysicalProperties(3))  # VeryHighCalculationAccuracy
+            out.append(
+                {
+                    "name": _try(lambda b=body: b.name),
+                    "component": _try(lambda c=component: c.name),
+                    "solid": _try(lambda b=body: b.isSolid),
+                    "faces": _try(lambda b=body: b.faces.count),
+                    "volume": _try(lambda m=measured: m.volume * _CM**3),
+                    "area": _try(lambda m=measured: m.area * _CM**2),
+                    "centre": _try(lambda m=measured: _mm(m.centerOfMass)),
+                    "box": _try(lambda b=box: [_mm(b.minPoint), _mm(b.maxPoint)]),
+                }
+            )
+    return out
+
+
 def _definitions(design) -> dict:
     features, sketches, items = [], [], []
+    bodies = _bodies(design)  # read before the timeline is rolled back
     for item in _items(design.timeline):
         record = {"index": item.index, "name": _try(lambda item=item: item.name)}
         try:
@@ -422,7 +445,7 @@ def _definitions(design) -> dict:
                 features.append({**record, **_feature(item.entity)})
         except Exception as exc:  # noqa: BLE001  (one unreadable feature does not cost the others)
             features.append({**record, "error": str(exc)})
-    return {"timeline": items, "sketches": sketches, "features": features}
+    return {"bodies": bodies, "timeline": items, "sketches": sketches, "features": features}
 
 
 def _files(folder):
