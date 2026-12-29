@@ -84,6 +84,43 @@ Against the owner's own Fusion STEP exports (an independent reference): every de
 matches body count, volume, bbox and faces, except 3 whose difference comes from cadmpeg's STEP
 (two touching bodies merged, or a different face split; volume and bbox equal).
 
+## Lot 5: base features, surface patch and stitch (`56d6cf5`, `99e4fd7`)
+
+Host bench under the limited account: SolidCraft 0.77.0, cadmpeg main (reports 0.7.18), 2026-12-29.
+A design counts here only when it is parametric end to end: no fallback and no failed feature.
+
+| | before lot 5 (`a5f0385`) | lot 5 (`99e4fd7`) |
+|---|---|---|
+| designs with solids, parametric end to end (of 30) | 10 | 11 |
+| features exact / inferred | 324 / 12 | 329 / 12 |
+| features fallback (of which superseded) / failed | 211 (83) / 3 | 207 (83) / 2 |
+| bodies native / imported | 24 / 25 | 25 / 24 |
+| designs verified (of 35 rows) | 28 | 28 |
+
+- One design gained, none lost: no other design's counts, bodies or verification changed. The bench
+  flags only that design's own run time and memory, since it now builds what it used to import. Two of
+  the 11 are not verified, as before (the engine differences of run 9 above).
+- Base feature: frozen in Fusion too, so its B-rep is imported at its place and the later features
+  build on it. cadmpeg gives the state right after the feature; the reader cuts each lump of its
+  bodies out of that state as a CADIR document, cadmpeg writes it as STEP and measures it, and the
+  import must match that measure (area and volume to 1e-5, faces, box to 0.01 mm). Several lumps of
+  one body come in as several bodies, each under the id it takes when a later feature lets it go.
+- Refused, and still a fallback: a base feature with a face whose surface cadmpeg cannot read (one
+  design, 0.7.18 and main alike). The final verification cannot see such a face missing, because the
+  STEP it compares with comes from the same decoder.
+- A leading mesh feature that looked opaque was ours: triangles written as plain corner lists were
+  not read. It blocked no later feature. Another design has a mesh and a base feature for which the
+  file lists nothing at all; both stay failed and block no later feature either.
+- Surface patch (`surface.patch`) is built where the file's own patch is a plane, stitch
+  (`surface.stitch`) at the file's tolerance, checked closed or open as in the file. The one design
+  that has them does not reach them: the edge the patch closes is on a body made by a form (T-spline)
+  feature, which cadmpeg leaves unresolved. They are checked on the engine with a synthetic tube, not
+  on a real design.
+- That form feature has no name in the dump, so it has no row in the conversion report, only a
+  warning. Two designs have such a record; neither is among the 11.
+- Suite at `99e4fd7`: 434 passed, 153 skipped; with the upstream public files 582 passed, 5 skipped;
+  ruff clean. Run on macOS under the limited account, not in the Docker bench.
+
 ## Remaining fallbacks, by class
 
 - Correction (lot 4): the lot 3 report classed split body, draft, thread, sweep, surface patch and
