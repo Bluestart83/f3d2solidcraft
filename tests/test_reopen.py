@@ -82,6 +82,10 @@ class _Timeline:
     def timeline_errors(self):
         return {k: v for k, v in self.errors.items() if v}
 
+    def query(self, command, params):
+        assert command == "timeline.inspect"
+        return {"definition": {"body": "Part"}}
+
     def execute(self, command, params):
         self.calls.append((command, params["feature"], params["command"]))
         if params["feature"] in self.refused:
@@ -100,6 +104,39 @@ def test_only_what_this_run_made_is_made_again_and_a_refusal_leaves_it_failed():
         ("timeline.redefine", 1, "solid.chamfer"),
         ("timeline.redefine", 2, "solid.fillet"),
     ]
+
+
+class _DrawnFromAFace:
+    """An extrude of a face, 53, whose own sketch, 52, lost the face; made again it draws sketch 54."""
+
+    def __init__(self, users: list[str]):
+        self.made = {53: ("solid.extrude", {"faces": [[0, 0, 0]]})}
+        self.sketch, self.users, self.deleted = 52, users, []
+
+    def timeline_errors(self):
+        gone = 52 in self.deleted
+        return (
+            {} if gone else {52: ("Sketch1", "lost"), **({53: ("Cut", "lost")} if self.sketch == 52 else {})}
+        )
+
+    def query(self, command, params):
+        if command == "timeline.inspect":
+            return {"definition": {"sketch": self.sketch}}
+        assert (command, params) == ("timeline.dependents", {"feature": 52})
+        return {"deleted_with_it": self.users, "would_fail": []}
+
+    def execute(self, command, params):
+        if command == "timeline.redefine":
+            self.sketch = 54
+        else:
+            self.deleted += params["features"]
+
+
+@pytest.mark.parametrize(("users", "deleted"), [([], [52]), (["Other"], [])])
+def test_the_sketch_a_remade_feature_leaves_goes_unless_something_uses_it(users, deleted):
+    engine = _DrawnFromAFace(users)
+    assert repick_lost(engine) == ["Cut"]
+    assert engine.deleted == deleted
 
 
 def _reading(name: str, volume: float = 1000.0) -> dict:

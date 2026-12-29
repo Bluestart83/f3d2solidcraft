@@ -426,6 +426,11 @@ class Engine:
                 proc.wait()
 
 
+def _used(engine: Engine, feature: int) -> bool:
+    """Whether anything in the timeline goes or fails with this feature."""
+    return any(engine.query("timeline.dependents", {"feature": feature}).values())
+
+
 def repick_lost(engine: Engine) -> list[str]:
     """Make again, in place, every feature that fails in the timeline; the names of those that build now.
 
@@ -434,19 +439,30 @@ def repick_lost(engine: Engine) -> list[str]:
     private design, a sweep joined to one body gave it faces named after the reference beside it, a
     chamfer kept those names for its edges, and deleting the reference lost them. The points the
     chamfer picks by are still on the same edges, so the same command finds them again.
+
+    A feature drawn from a face has a sketch the engine made for it, on that face. Made again it gets
+    another, and the first stays with its lost face: it goes too, once nothing uses it.
     """
+
+    def sketch_of(feature: int) -> int | None:
+        drawn = engine.query("timeline.inspect", {"feature": feature}).get("definition") or {}
+        return drawn.get("sketch") if isinstance(drawn.get("sketch"), int) else None
+
     healed = []
     for feature in list(engine.timeline_errors()):
         still = engine.timeline_errors()  # making one again can cure the ones that build on it
         if feature not in still or feature not in engine.made:
             continue
         command, params = engine.made[feature]
+        drawn = sketch_of(feature)
         try:
             engine.execute("timeline.redefine", {"feature": feature, "command": command, "params": params})
         except CommandRefused:
             continue  # it stays failed, and what reads the timeline next says so
         if feature not in engine.timeline_errors():
             healed.append(still[feature][0])
+        if drawn is not None and drawn != sketch_of(feature) and not _used(engine, drawn):
+            engine.execute("timeline.delete", {"features": [drawn]})
     return healed
 
 
