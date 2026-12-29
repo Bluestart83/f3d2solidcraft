@@ -376,4 +376,5 @@ def test_caja_converts_to_the_same_thing_with_no_feature_left_to_the_survey(tool
     # leaves out.
     # `Latch Extrude` (36) is built inferred, but a later feature falls back and the import replaces
     # its body, so what it built is never verified: counted with the fallbacks since lot 4.
-    assert report["counts"] == {"exact": 41, "inferred": 0, "fallback": 4, "failed": 4, "skipped": 0}
+    # The one skipped is a ground cadmpeg gives no name, which had no row before.
+    assert report["counts"] == {"exact": 41, "inferred": 0, "fallback": 4, "failed": 4, "skipped": 1}

@@ -25,9 +25,10 @@ def test_a_colour_becomes_the_hex_the_engine_takes():
 
 
 def test_the_sample_binds_one_colour_to_each_body(design):
-    # 3 bodies and 3 bindings: IR 10 also listed, and bound, two bodies a later join consumed.
+    # One body, and two wires Fusion keeps aside: bound to a colour as well, and no bodies of the design.
     assert len(design.paints) == 3
-    assert {p.body for p in design.paints} == {b.id for b in design.bodies}
+    assert [b.id for b in design.bodies] == ["f3d:brep:entity#1"]
+    assert {b.id for b in design.bodies} < {p.body for p in design.paints}
     assert all(p.face is None for p in design.paints)
     assert all(p.rgba == pytest.approx((0.6262097, 0.6262097, 0.6262097, 1.0)) for p in design.paints)
 
@@ -178,4 +179,4 @@ def test_a_null_appearance_list_does_not_stop_the_parse(sample_cadir, key):
     data["model"][key] = None
     parts = parse_cadir(data)
     assert parts.paints == ()
-    assert len(parts.bodies) == 3
+    assert len(parts.bodies) == 1

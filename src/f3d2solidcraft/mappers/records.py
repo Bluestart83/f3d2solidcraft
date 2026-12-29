@@ -133,6 +133,12 @@ def map_canvas(feature: Feature, ctx: Context) -> list[str]:
     raise NoGeometry("a canvas is a reference image on a plane: it makes no geometry")
 
 
+@register("Ground")
+def map_ground(feature: Feature, ctx: Context) -> list[str]:
+    """A ground holds a component where it is; every component is placed and held from the file anyway."""
+    raise NoGeometry("a ground holds a component in place, where the design already puts it: no geometry")
+
+
 @register("Component Insert")
 def map_component_insert(feature: Feature, ctx: Context) -> list[str]:
     """Refuse the insert in its own words: what it places is built from the design's occurrences.

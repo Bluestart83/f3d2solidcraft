@@ -81,7 +81,8 @@ def test_the_saved_caja_carries_its_extrude_distances_and_sketch_dimensions_as_p
     # leaves out.
     # `Latch Extrude` (36) is built inferred, but a later feature falls back and the import replaces
     # its body, so what it built is never verified: counted with the fallbacks since lot 4.
-    assert report["counts"] == {"exact": 41, "inferred": 0, "fallback": 4, "failed": 4, "skipped": 0}
+    # The one skipped is a ground cadmpeg gives no name, which had no row before.
+    assert report["counts"] == {"exact": 41, "inferred": 0, "fallback": 4, "failed": 4, "skipped": 1}
     # The user's own feature names: 7 extrudes followed a parameter (5 under IR 10, named `Extrude N`);
     # 14 links since lot 3, which rebuilds more extrudes and links a second side and a start offset
     # (16 for a while: `Latch Extrude` was left built twice past the undo cap, see test_overlap_rollback);

@@ -66,7 +66,7 @@ def test_a_design_opens_showing_what_fusion_shows(tools, tmp_path):
     assert json.loads(report.read_text())["verification"]["ok"] is True
 
 
-def test_bodies_that_cannot_be_told_apart_stay_visible_and_say_so(sample_f3d, tools, tmp_path):
+def test_the_sample_shows_its_one_body_and_hides_its_sketches(sample_f3d, tools, tmp_path):
     """The sample hides four of its five bodies, and two of those four are told apart.
 
     A body the replay **built** is known by construction — no pairing needed — and cadmpeg 0.6.8
@@ -88,8 +88,9 @@ def test_bodies_that_cannot_be_told_apart_stay_visible_and_say_so(sample_f3d, to
     # allocation counter, not a fact about the design — `Body2` and `Body3` now that the trimmed
     # region is translated, `Body1` and `Body2` before it was (spec section 112) — so what is
     # pinned is which pile each body is in.
-    # CADIR 11 (cadmpeg 0.7): the finished sample is one imported solid and two hidden wires, which
-    # the STEP does not carry; the two hidden solids IR 10 rebuilt here were consumed by a join.
+    # CADIR 11 (cadmpeg 0.7): the finished sample is one solid and two hidden wires, which the STEP
+    # does not carry and the reader leaves out; the two hidden solids IR 10 rebuilt here were
+    # consumed by a join.
     assert hidden == set(), hidden
     assert shown == {"Body1"}, shown  # the replay's own since lot 3
     # its sketches are told apart with no pairing at all — the replay built them — so the six of
@@ -97,4 +98,5 @@ def test_bodies_that_cannot_be_told_apart_stay_visible_and_say_so(sample_f3d, to
     # (12 hidden since lot 3: the engine's own sketch of each of the four extrudes from a face)
     assert _sketches(tools, out) == (12, 2)
     warnings = json.loads(report.read_text())["warnings"]
-    assert "2 of the 2 body(ies) Fusion hides could not be told apart in the design" in " ".join(warnings)
+    # nothing hidden is left to tell apart: the wires are not bodies of the design
+    assert "could not be told apart" not in " ".join(warnings)

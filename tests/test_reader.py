@@ -56,8 +56,8 @@ def test_cadir_sketches(cadir):
     kinds = Counter(e.kind for s in cadir.sketches.values() for e in s.entities)
     # 8 points fewer than IR 10: it gave each sketch an origin marker CADIR 11 does not list.
     assert kinds == {"point": 24, "line": 20, "circle": 4}
-    # The bodies of the finished design: IR 10 also listed two that a later join consumed.
-    assert len(cadir.bodies) == 3
+    # The one body of the finished design: the two wires the file keeps beside it are none.
+    assert len(cadir.bodies) == 1
 
 
 def test_fusion_parameters(sample_f3d):

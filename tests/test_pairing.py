@@ -34,15 +34,17 @@ def _named(design, name: str):
 
 
 def test_it_says_nothing_when_the_holder_block_does_not_match(design):
-    """`test weird box` declares 3 bodies where its STEP carries 1, so the rule does not hold here.
+    """A design that declares 3 bodies where its STEP carries 1: the rule does not hold there.
 
-    (5 against 3 under IR 10, which also listed two bodies a later join consumed.)
+    Declared modification of `test weird box`: two bodies more than its one, which is what the reader
+    gave while it still counted the wires the file keeps aside.
 
     This is the check that keeps a name which merely happens to be in the list from passing for the
     rule holding. Without it the first body would pair off `cadmpeg_model` on nothing but its
     position, and the other two would go unnamed.
     """
-    assert len(design.bodies) == 3, design.bodies
+    more = [dataclasses.replace(design.bodies[0], id=f"extra#{n}") for n in (1, 2)]
+    design = dataclasses.replace(design, bodies=[*design.bodies, *more])
     assert all(declared_reference(design, f, SAMPLE_REFERENCE) is None for f in design.features if f.outputs)
 
 

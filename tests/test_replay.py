@@ -4,9 +4,10 @@ import pytest
 
 from f3d2solidcraft.engine import Engine
 from f3d2solidcraft.fallback import original_step
-from f3d2solidcraft.mappers import MAPPERS, Unsupported
+from f3d2solidcraft.mappers import MAPPERS, Context, Unsupported
+from f3d2solidcraft.model import Design, Feature
 from f3d2solidcraft.oracle import Oracle
-from f3d2solidcraft.replay import replay
+from f3d2solidcraft.replay import _suspect, replay
 
 
 def test_the_whole_sample_replays_without_aborting(design, tools, sample_f3d, tmp_path):
@@ -157,3 +158,17 @@ def test_a_malformed_mapper_return_is_rolled_back_instead_of_believed(
     assert extrude.status == "fallback"  # the extrude has an output body, so it falls back
     assert extrude.detail.startswith("internal mapper error: ")
     assert bodies == [], "the malformed return skipped the rollback and left its body behind"
+
+
+def test_a_feature_the_file_shows_changing_no_body_puts_none_in_doubt():
+    """An opaque feature with the state after it in the file, unchanged: the body before it stays trusted."""
+
+    class _Standing:
+        def body_names(self):
+            return ["Body1"]
+
+    design = Design(source="", parameters=[], sketches={}, features=[], bodies=[])
+    ctx = Context(_Standing(), design, {}, {}, {}, {"b1": "Body1"}, {})
+    idle = Feature(0, "Mesh1", "Mesh", "native", False, (), outputs_known=True)
+    assert _suspect(idle, ctx) == ()
+    assert _suspect(dataclasses.replace(idle, outputs_known=False), ctx) == ("b1",)
