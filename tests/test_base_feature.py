@@ -289,6 +289,7 @@ def test_an_import_that_comes_in_several_bodies_is_refused():
 @pytest.mark.parametrize(
     ("base", "said"),
     [
+        (_feature(outputs=()), "lists no body and no mesh"),
         (_feature(), "holds 0 of its 1 body"),
         (_feature(CUBE, outputs=(ONE, TWO)), "holds 1 of its 2 body"),
         (_feature(dataclasses.replace(CUBE, unread_faces=2)), "the surface of 2 of the 6 faces"),

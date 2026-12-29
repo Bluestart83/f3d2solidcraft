@@ -51,6 +51,8 @@ def _unusable(feature: Feature) -> str | None:
     """Why the B-rep the file gives after this base feature cannot stand for its bodies, or None."""
     pieces = feature.frozen
     held = {p.of for p in pieces}
+    if not pieces and not feature.outputs:
+        return "the file lists no body and no mesh for this base feature, and no body changes at it"
     if not pieces or held != set(feature.outputs):
         return (
             f"a base feature carries B-rep and no recipe, and the file's state after it holds "
