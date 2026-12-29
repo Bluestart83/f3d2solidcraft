@@ -180,3 +180,22 @@ def test_the_same_shape_split_into_other_faces_is_told_apart():
     after, split = [parametric.truth(_box(10.5))], [parametric.truth(_box(10.5, faces=8))]
     result, detail = parametric.judge((start, after), (start, split), [(0, 0)])
     assert result == parametric.SAME_SPLIT and "faces +2 for +0" in detail
+
+
+def test_a_free_sketch_that_places_the_same_matter_elsewhere_is_told_apart(tools, tmp_path):
+    moved = _box(10.5)
+    moved["box"] = [[c + 1.0 for c in corner] for corner in moved["box"]]
+    moved["centre"] = [c + 1.0 for c in moved["centre"]]
+    row = _parameter("d1", 10.0, owner="Sketch1", owner_type="Sketch")
+    sketch = {
+        "name": "Sketch1",
+        "fully_constrained": False,
+        "constraints": {},
+        "curves": {"count": 4, "projected": 0},
+        "points": {"free": 2, "fixed": 1},
+        "dimensions": [],
+    }
+    reference = _reference([row], {"d1": {"value": 10.5, "bodies": [moved]}}) | {"sketches": [sketch]}
+    check = _check(tools, _saved_box(tools, tmp_path, "fusion_d1"), reference)
+    assert check.counts() == {parametric.LOOSE: 1}
+    assert not check.proven

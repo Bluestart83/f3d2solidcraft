@@ -31,6 +31,9 @@ FAILS_IN_FUSION = "fails_in_fusion_only"
 # otherwise: what Fusion shows is then its last guess, not the design, and nothing to be held to.
 MARKED = "marked_in_fusion"
 INERT = "no_effect_in_either"
+# The same matter elsewhere, from a dimension of a sketch that is not held in Fusion either: what moves
+# is then each solver's choice.
+LOOSE = "placed_otherwise_in_a_free_sketch"
 ABSENT = "missing"
 NOT_CHANGED = "driven_in_fusion"
 
@@ -105,7 +108,7 @@ class ParameterCheck:
     @property
     def proven(self) -> bool:
         """Every parameter that moves the Fusion design moves this one the same way."""
-        wrong = {DIFFERENT, NO_EFFECT, BUILD_ERROR, ABSENT}
+        wrong = {DIFFERENT, LOOSE, NO_EFFECT, BUILD_ERROR, ABSENT}
         counted = [o for o in self.outcomes if o.result in (SAME, SAME_SPLIT)]
         return bool(counted) and not self.unmatched and not any(o.result in wrong for o in self.outcomes)
 
@@ -444,6 +447,7 @@ def check_parameters(engine: Engine, saved: Path, reference: dict) -> ParameterC
     found = counterparts(reference["parameters"], listed)
     shown = {p["name"]: p["expression"] for p in listed}
     out.sketches = compare_sketches(reference, read_sketches(engine))
+    free = {s["name"] for s in reference["sketches"] if s["fully_constrained"] is False}
     for row in reference["parameters"]:
         change, there = reference["changes"][row["name"]], found[row["name"]]
         said = Outcome(
@@ -471,6 +475,8 @@ def check_parameters(engine: Engine, saved: Path, reference: dict) -> ParameterC
             said.detail = said.detail or error
             if change.get("unhealthy") and said.result in (DIFFERENT, NO_EFFECT, BUILD_ERROR):
                 said.result = MARKED
+            elif said.result == DIFFERENT and row.get("owner") in free and "volume" not in said.detail:
+                said.result = LOOSE
             restored = engine.execute(
                 "parameters.change", {"name": there.name, "expression": shown[there.name]}
             )
