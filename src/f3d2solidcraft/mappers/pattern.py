@@ -126,8 +126,8 @@ def _repeat(feature: Feature, ctx: Context, command: str, params: dict, warnings
     """Run a pattern and check its copies stand where the file's do.
 
     A pattern whose spread the reader did not carry was built one-sided and reported exact with its
-    copies in the wrong place: a private design's legs at -70, 0 and 70 degrees came out at 0, 70 and
-    140, with the same number of bodies and faces. So the surfaces the file's state gains with the
+    copies in the wrong place: a private design's copies, standing both sides of their seed, came out
+    all on one side of it, with the same number of bodies and faces. So the surfaces the file's state gains with the
     pattern must each be one of the rebuilt bodies' (`Pattern.new_surfaces`), whatever its form. Where
     the file does not say on which sides the copies stand, the way that passes this check is the
     file's; with no state to check by, it is refused rather than assumed.

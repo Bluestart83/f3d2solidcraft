@@ -164,7 +164,7 @@ def _turned_box(degrees: float) -> dict:
 
 
 def _three_boxes(tools, tmp_path, sides, at):
-    """A box patterned to three over 140 degrees, checked by the faces the file has at `at`: where
+    """A box patterned to three over 100 degrees, checked by the faces the file has at `at`: where
     the boxes stand, in degrees, and what the mapper said."""
     pattern = Pattern(
         form="circular",
@@ -175,7 +175,7 @@ def _three_boxes(tools, tmp_path, sides, at):
         axis_origin=(0.0, 0.0, 0.0),
         axis_direction=(0.0, 0.0, 1.0),
         count=3.0,
-        angle_rad=math.radians(140.0),
+        angle_rad=math.radians(100.0),
         sides=sides,
         new_surfaces=None if at is None else tuple(_turned_box(d) for d in at),
         new_surface_bodies=() if at is None else ("c",) * len(at),
@@ -203,11 +203,11 @@ def _three_boxes(tools, tmp_path, sides, at):
 @pytest.mark.parametrize(
     ("sides", "at", "stand"),
     [
-        ("one", (70, 140), [0, 70, 140]),
-        ("symmetric", (-70, 70), [-70, 0, 70]),
+        ("one", (50, 100), [0, 50, 100]),
+        ("symmetric", (-50, 50), [-50, 0, 50]),
         # Not read: the sides are those the file's own copies stand on.
-        (None, (70, 140), [0, 70, 140]),
-        (None, (-70, 70), [-70, 0, 70]),
+        (None, (50, 100), [0, 50, 100]),
+        (None, (-50, 50), [-50, 0, 50]),
     ],
 )
 def test_the_copies_stand_on_the_sides_the_file_has_them(tools, tmp_path, sides, at, stand):
@@ -219,7 +219,7 @@ def test_the_copies_stand_on_the_sides_the_file_has_them(tools, tmp_path, sides,
 def test_copies_that_do_not_stand_where_the_files_do_are_refused(tools, tmp_path):
     """Same count of bodies and faces, another place: what was reported exact."""
     with pytest.raises(Unsupported, match="do not stand where Fusion's do"):
-        _three_boxes(tools, tmp_path, "one", (-70, 70))
+        _three_boxes(tools, tmp_path, "one", (-50, 50))
 
 
 def test_a_spread_the_file_does_not_state_and_nothing_tells_is_refused(tools, tmp_path):
