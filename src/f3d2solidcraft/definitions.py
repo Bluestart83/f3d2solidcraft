@@ -10,10 +10,12 @@ taken is recorded on its feature (`Feature.from_fusion`), so the report says whe
 from __future__ import annotations
 
 import dataclasses
+import itertools
 import json
 import math
 import re
 import unicodedata
+from collections.abc import Iterator
 from pathlib import Path
 
 from f3d2solidcraft.geometry import _cross
@@ -100,6 +102,11 @@ def _key(name: object) -> str:
     return f"#{default[1]}" if default else text
 
 
+def _numbered(name: str) -> Iterator[str]:
+    yield name
+    yield from (f"{name} ({n})" for n in itertools.count(2))
+
+
 def _likeness(feature: Feature, item: dict) -> float | None:
     """How much a feature of the file and an item of Fusion's timeline look the same, None for not."""
     kind, named = _KINDS.get(item.get("type")), feature.definition_kind
@@ -170,14 +177,18 @@ class _Overlay:
         """Give each feature the name the user sees in Fusion.
 
         The file can keep the one it was made with, or none, and cadmpeg then numbers it. A default name
-        in another language is the same name.
+        in another language is the same name. Two items can share a name in Fusion and not in SolidCraft:
+        the later one gets a number.
         """
+        taken = {f.name for f in self.features}
         for item in self.data.get("timeline") or []:
             place = self.at.get(item["index"])
             if place is None or not item.get("name") or item.get("type") not in _KINDS:
                 continue
             if _key(item["name"]) != _key(self.features[place].name):
-                self.features[place] = dataclasses.replace(self.features[place], name=item["name"])
+                name = next(n for n in _numbered(item["name"]) if n not in taken)
+                taken.add(name)
+                self.features[place] = dataclasses.replace(self.features[place], name=name)
 
     # --- sketches and their texts
 

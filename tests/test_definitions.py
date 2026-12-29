@@ -13,7 +13,7 @@ import pytest
 from f3d2solidcraft import definitions
 from f3d2solidcraft.engine import Engine
 from f3d2solidcraft.mappers import Context, Unsupported
-from f3d2solidcraft.mappers.extrude import map_extrude
+from f3d2solidcraft.mappers.extrude import map_extrude, picking
 from f3d2solidcraft.mappers.loft import map_loft
 from f3d2solidcraft.mappers.revolve import map_revolve
 from f3d2solidcraft.mappers.sketch import build_sketch
@@ -909,3 +909,32 @@ def test_a_plane_turned_about_an_edge_follows_it_past_the_fillet_that_shortens_i
         eng.execute("parameters.change", {"name": "w", "expression": "25 mm"})
         plane = eng.query("sketch.inspect", {"sketch": "S"})["world_plane"]
     assert plane["origin"][0] == pytest.approx(25.0)
+
+
+def test_two_features_of_one_name_in_fusion_are_told_apart():
+    sketches = [_sketch(i, *_square(i, 0, 0, 10)) for i in "ade"]
+    features = [_feature(i, f"Sketch{i + 1}", "sketch", sketch=s.id) for i, s in enumerate(sketches)]
+    design = Design("", [], {s.id: s for s in sketches}, features, [])
+    data = {"timeline": [_item(i, "outlet", "Sketch") for i in range(3)]}
+    laid = definitions.overlay(design, data).features
+    assert [f.name for f in laid] == ["outlet", "outlet (2)", "outlet (3)"]
+
+
+def test_a_region_a_linked_curve_cuts_is_taken_as_it_is(tools, tmp_path):
+    """Named by its number alone, the engine takes the drawn profile it is part of, whole."""
+    with Engine(tools.solidcraft_cli, [tmp_path]) as eng:
+        eng.new_design()
+        eng.execute("sketch.create", {"plane": "XY", "name": "under"})
+        eng.execute("sketch.line", {"points": [[4, -5], [4, 15]]})
+        eng.execute("sketch.finish", {})
+        eng.execute("sketch.create", {"plane": "XY", "name": "S"})
+        eng.execute("sketch.line", {"points": [[0, 0], [10, 0], [10, 10], [0, 10]], "closed": True})
+        eng.execute("sketch.project", {"refs": [{"sketch": "under", "curve": "l1"}]})
+        eng.execute("sketch.finish", {})
+        regions = eng.query("sketch.inspect", {"sketch": "S"})["profiles"]
+        index = min(range(len(regions)), key=lambda i: regions[i]["area_mm2"])
+        params = {"sketch": "S", **picking([index]), "distance": "1 mm", "operation": "new"}
+        eng.execute("solid.extrude", params)
+        (body,) = eng.measure()["bodies"]
+    assert len(regions) == 2
+    assert body["volume_mm3"] == pytest.approx(40.0)
