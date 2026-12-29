@@ -7,12 +7,14 @@ cadmpeg leaves some definitions opaque (a profile pick, the face an extrude stop
 The running Fusion app gives them all through its API, so this writes them beside the .f3d for
 `f3d2solidcraft convert --definitions`.
 
+    python3 scripts/fusion_definitions.py --file "My design.f3d" --out <folder>
     python3 scripts/fusion_definitions.py --design "My design" --out <folder>
     python3 scripts/fusion_definitions.py --list
 
 It talks to Fusion's local MCP server (Fusion preferences, API: 127.0.0.1:27182). The same file runs
-on both sides: on the host it sends its own source to Fusion, which calls `run`. In Fusion it opens
-the cloud document by name, rolls the timeline to each feature, reads, and closes without saving. A
+on both sides: on the host it sends its own source to Fusion, which calls `run`. In Fusion it imports
+the file into a new document, which is the very design the converter reads, or opens the cloud document
+of that name, rolls the timeline to each feature, reads, and closes without saving. A
 script inside Fusion survives an interruption of this one and two at once collide, so it first waits
 until none of the documents it was asked for is open.
 
@@ -570,21 +572,25 @@ def _definitions(design) -> dict:
 
 
 def _files(folder):
-    for i in range(folder.dataFiles.count):
-        yield folder.dataFiles.item(i)
-    for i in range(folder.dataFolders.count):
-        yield from _files(folder.dataFolders.item(i))
+    # `item(i)` asks the cloud for the whole listing again at every call: each folder is read once.
+    yield from folder.dataFiles.asArray()
+    for inner in folder.dataFolders.asArray():
+        yield from _files(inner)
 
 
 def run(_context) -> None:
     """Fusion's entry point: does what the host wrote in `REQUEST` and prints one JSON line."""
     import adsk.core
-    import adsk.fusion
 
     app = adsk.core.Application.get()
     if REQUEST["do"] == "documents":
         documents = [_try(lambda d=d: d.name) for d in _collection(app.documents)]
         print(json.dumps({"documents": documents}))
+        return
+    before = app.activeDocument
+    if REQUEST.get("file"):
+        options = app.importManager.createFusionArchiveImportOptions(REQUEST["file"])
+        _export(app, app.importManager.importToNewDocument(options), before, REQUEST["design"], None)
         return
     projects = app.data.activeHub.dataProjects
     files = (f for i in range(projects.count) for f in _files(projects.item(i).rootFolder))
@@ -602,15 +608,20 @@ def run(_context) -> None:
         print(json.dumps({"error": f"no design {place + 1} named {REQUEST['design']!r} in the active hub"}))
         return
     wanted = named[place]
-    before = app.activeDocument
-    document = app.documents.open(wanted, True)
+    _export(app, app.documents.open(wanted, True), before, wanted.name, wanted.id)
+
+
+def _export(app, document, before, name: str, ident: str | None) -> None:
+    """Write the definitions of an open document, and close it without saving whatever happens."""
+    import adsk.fusion
+
     try:
         design = adsk.fusion.Design.cast(document.products.itemByProductType("DesignProductType"))
         out = {
             "format": FORMAT,
             "version": VERSION,
-            "design": wanted.name,
-            "id": wanted.id,
+            "design": name,
+            "id": ident,
             "fusion": app.version,
             **_definitions(design),
         }
@@ -692,6 +703,7 @@ def main() -> int:
         action="append",
         help="a design's name in the active hub, name#2 for the second of that name; repeatable",
     )
+    what.add_argument("--file", action="append", type=Path, help="a .f3d on disk; repeatable")
     what.add_argument("--list", action="store_true", help="print the names of the active hub's designs")
     parser.add_argument("--out", type=Path, help="folder the <design>.definitions.json files go to")
     parser.add_argument("--timeout", type=float, default=1800.0, help="seconds to wait for one script")
@@ -701,15 +713,20 @@ def main() -> int:
         print(json.dumps(ask({"do": "list"}, args.timeout), ensure_ascii=False))
         return 0
     if args.out is None:
-        parser.error("--design needs --out")
+        parser.error("--design and --file need --out")
     args.out.mkdir(parents=True, exist_ok=True)
     failed = False
-    asked = [split_name(d) for d in args.design]
-    for name, which in asked:
-        wait_until_closed([n for n, _ in asked], args.timeout, args.patience)
+    asked = [(*split_name(d), None) for d in args.design or []]
+    asked += [(f.stem, None, str(f.resolve(strict=True))) for f in args.file or []]
+    for name, which, file in asked:
+        if file is None:
+            wait_until_closed([n for n, _, _ in asked], args.timeout, args.patience)
         target = args.out.resolve() / f"{name}.definitions.json"
         try:
-            told = ask({"do": "export", "design": name, "which": which, "out": str(target)}, args.timeout)
+            told = ask(
+                {"do": "export", "design": name, "which": which, "file": file, "out": str(target)},
+                args.timeout,
+            )
         except RuntimeError as exc:
             told = {"error": str(exc)}
         failed = failed or "error" in told

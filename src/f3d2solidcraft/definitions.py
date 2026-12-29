@@ -586,7 +586,8 @@ def _found(sketch: Sketch, shape: dict | None) -> str | None:
     if shape.get("type") == _ORIGIN:
         return _ORIGIN
     alike = [e.id for e in sketch.entities if _alike(e, shape)]
-    return alike[0] if len(alike) == 1 else None
+    # Points at one place are one point once drawn: the engine joins them, so any of them names it.
+    return alike[0] if len(alike) == 1 or (alike and shape["type"] == "SketchPoint") else None
 
 
 def _alike(entity: SketchEntity, shape: dict) -> bool:

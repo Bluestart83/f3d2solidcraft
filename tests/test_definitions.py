@@ -706,11 +706,10 @@ def test_a_constraint_the_file_has_is_not_added_twice_whichever_entity_comes_fir
     assert list(sketch.constraints) == held
 
 
-def test_a_constraint_on_an_entity_the_file_has_twice_or_not_is_left_out_and_counted():
+def test_a_constraint_on_an_entity_the_file_has_not_is_left_out_and_counted():
     sketch, said = _constrained(
         [
-            # Two points lie there: which of them it holds is not told.
-            {"type": "CoincidentConstraint", "point": _point_shape(0.0, 0.0), "entity": SIDE},
+            {"type": "CoincidentConstraint", "point": _point_shape(3.0, 0.0), "entity": SIDE},
             {"type": "HorizontalConstraint", "line": _line_shape((1.0, 1.0), (2.0, 1.0))},
             # Not one of the kinds read: neither added nor counted as missed.
             {"type": "OffsetConstraint"},
@@ -718,6 +717,13 @@ def test_a_constraint_on_an_entity_the_file_has_twice_or_not_is_left_out_and_cou
     )
     assert sketch.constraints == ()
     assert len(said) == 1 and "2 constraint(s)" in said[0]
+
+
+def test_points_at_one_place_are_one_point():
+    """The engine joins what it draws at one place, so either of the file's two names it."""
+    at = {"type": "CoincidentConstraint", "point": _point_shape(0.0, 0.0), "entity": SIDE}
+    sketch, said = _constrained([at])
+    assert said == [] and sketch.constraints[0].definition["entities"] == ["q", "a0"]
 
 
 def test_a_dimension_fusion_only_measures_is_marked_driven():
