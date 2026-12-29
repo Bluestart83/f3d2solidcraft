@@ -237,3 +237,19 @@ def test_an_outline_through_an_arc_of_an_ellipse_stays_closed_when_it_moves(tool
     )
     assert drawn["a"]["start_at"] == pytest.approx([10, 1])
     assert drawn["arc"]["start_at"] == pytest.approx([10, 1])
+
+
+def test_a_polygon_stays_regular_when_one_size_changes(tools):
+    corners = [(5 * math.cos(math.radians(a)), 5 * math.sin(math.radians(a))) for a in range(0, 360, 60)]
+    entities = [_line(f"e{i}", corners[i], corners[(i + 1) % 6]) for i in range(6)]
+    entities += [_point("center", (0, 0)), _point("a", corners[0]), _point("d", corners[3])]
+    constraints = [
+        _held("polygon", center="center", edges=[f"e{i}" for i in range(6)]),
+        _held("coincident_loci", loci=[ORIGIN, _entity("center")]),
+    ]
+    drawn, _, warnings = _changed(
+        tools, entities, constraints, [_distance("d1", "a", "d")], {"d1": 10.0}, {"d1": 12.0}
+    )
+    lengths = [math.dist(c["start_at"], c["end_at"]) for c in drawn.values()]
+    assert lengths == pytest.approx([6] * 6)
+    assert [w for w in warnings if "construction circle" in w]

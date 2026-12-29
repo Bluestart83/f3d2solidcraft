@@ -353,6 +353,34 @@ def _equal_many(ctx: Context, c) -> list[str]:
     return _constrain(ctx, "equal", "sketch.constraint.equal", {"curves": [cid for cid, _ in drawn]})
 
 
+def _polygon(ctx: Context, sketch: Sketch, points: list[_Point], c) -> list[str]:
+    """Keep a polygon regular: its corners on one circle about its centre, and its edges equal.
+
+    The engine has a command that draws a polygon and none that makes one of lines already there, so the
+    circle is added, as construction.
+    """
+    by_id = {e.id: e for e in sketch.entities}
+    edges = [e for e in c.definition.get("edges") or [] if e in by_id]
+    drawn = [_one_curve(ctx, e)[0] for e in edges]
+    if len(edges) < 3 or None in drawn or any(by_id[e].kind != "line" for e in edges):
+        return ["constraint polygon skipped: its edges are not all drawn as lines"]
+    corners = [_uv(by_id[e].geometry[end]) for e in edges for end in ("start", "end")]
+    at = [sum(p[i] for p in corners) / len(corners) for i in range(2)]
+    radii = [math.dist(at, p) for p in corners]
+    if max(radii) - min(radii) > POINT_TOLERANCE:
+        return ["constraint polygon skipped: its corners are not on one circle"]
+    circle = {"center": at, "radius": radii[0], "construction": True}
+    made = ctx.engine.execute("sketch.circle.center", circle)["created"]["curves"][0]
+    said = _constrain(ctx, "polygon", "sketch.constraint.equal", {"curves": drawn})
+    for corner in dict.fromkeys(ref.id for p in corners if (ref := _point_at(points, tuple(p))) is not None):
+        said += _constrain(ctx, "polygon", "sketch.constraint.coincident", {"a": corner, "b": made})
+    middle = _point_at(points, tuple(at))
+    if middle is not None:
+        ends = {"a": middle.id, "b": f"{made}.center"}
+        said += _constrain(ctx, "polygon", "sketch.constraint.coincident", ends)
+    return [*said, f"a polygon kept regular by a construction circle, {made}, which Fusion does not show"]
+
+
 def _fixed(ctx: Context, sketch: Sketch, points: list[_Point], c) -> list[str]:
     try:
         held = _resolve(ctx, {e.id: e for e in sketch.entities}, points, c.definition.get("entity"))
@@ -381,6 +409,7 @@ _ON_POINTS = {
     "coincident_loci": _coincident,
     "symmetric": _symmetric,
     "fixed": _fixed,
+    "polygon": _polygon,
     "horizontal_points": _aligned,
     "vertical_points": _aligned,
 }
