@@ -128,6 +128,9 @@ class StandsOn:
     point: Vec3
     normal: Vec3
     whole: bool = True
+    # The file's id of the body, where the feature that made the face says it: another can have a face in
+    # the same plane.
+    body: str | None = None
 
 
 @dataclass(frozen=True)
@@ -173,6 +176,18 @@ class FusionPick:
 
 
 @dataclass(frozen=True)
+class Stop:
+    """What one side of an extrude stops at, as Fusion states it (`definitions`).
+
+    `outward` is the way out of the body there along the sketch's normal, 1 or -1: Fusion counts the
+    offset from the face that way. None for a vertex, which has no such way.
+    """
+
+    point: Vec3
+    outward: int | None = None
+
+
+@dataclass(frozen=True)
 class Extrude:
     profile_kind: str  # sketch_profiles | sketch_regions | sketch_selection | historical_faces | ...
     sketch: str | None
@@ -197,6 +212,8 @@ class Extrude:
     # side stops at, when it is one.
     to_face_plane: tuple[Vec3, Vec3] | None = None
     second_to_face_plane: tuple[Vec3, Vec3] | None = None
+    # What the first and the second side stop at, where Fusion states it.
+    stops: tuple[Stop | None, Stop | None] = (None, None)
     # A curved face the first side stops at (CADIR 11): its surface (`kind` and the fields that
     # identify it, as `FaceMotion.face_surfaces`) and the body it lies on in the input state.
     to_face_surface: dict | None = None

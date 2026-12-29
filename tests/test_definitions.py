@@ -32,6 +32,7 @@ from f3d2solidcraft.model import (
     SketchDimension,
     SketchEntity,
     StandsOn,
+    Stop,
 )
 
 FRAME = Frame((0.0, 0.0, 0.0), (0.0, 0.0, 1.0), (1.0, 0.0, 0.0))
@@ -385,7 +386,7 @@ def test_a_taper_at_zero_is_the_parameter_fusion_keeps_for_it(tools, tmp_path):
         assert box()["max"][0] == pytest.approx(15.0)
 
 
-def test_an_extrude_up_to_a_face_follows_the_face_and_the_offset_past_it(tools, tmp_path):
+def test_an_extrude_up_to_a_face_follows_the_face_and_its_offset(tools, tmp_path):
     """Written as the distance it is today, it stayed there when the face it stops at moved."""
     plane = ((0.0, 0.0, 5.0), (0.0, 0.0, 1.0))
     ours = _extrude(termination="to_face", length_mm=None, to_face_plane=plane, reversed=True)
@@ -399,8 +400,56 @@ def test_an_extrude_up_to_a_face_follows_the_face_and_the_offset_past_it(tools, 
         assert box()["min"][2] == pytest.approx(5.0)
         eng.execute("parameters.change", {"name": "h", "expression": "8 mm"})
         assert box()["min"][2] == pytest.approx(8.0)
+        # The face looks back at the extrude: the offset, counted out of its body, stops short of it.
         eng.execute("parameters.change", {"name": "past", "expression": "1 mm"})
-        assert box()["min"][2] == pytest.approx(7.0)
+        assert box()["min"][2] == pytest.approx(9.0)
+
+
+def test_two_sides_that_stop_the_other_way_round_follow_each_its_own(tools, tmp_path):
+    """The first side stops under the sketch at a vertex, the second over it at a face that looks up."""
+    ours = _extrude(
+        extent_kind="two_sided",
+        termination="to_face",
+        length_mm=None,
+        to_face_plane=((30.0, 0.0, 5.0), (0.0, 0.0, 1.0)),
+        second_termination="to_face",
+        second_to_face_plane=((55.0, 5.0, 26.0), (0.0, 0.0, 1.0)),
+        stops=(Stop((30.0, 0.0, 5.0)), Stop((55.0, 5.0, 26.0), 1)),
+    )
+    parameters = [("one", "Side1Offset", "0 mm", "mm", 0.0), ("two", "Side2Offset", "0 mm", "mm", 0.0)]
+    with Engine(tools.solidcraft_cli, [tmp_path]) as eng:
+        eng.new_design()
+        eng.execute("solid.box", {"length": 10, "width": 10, "height": 5, "corner": [30, 0, 0]})
+        eng.execute("solid.box", {"length": 10, "width": 10, "height": 26, "corner": [50, 0, 0]})
+        box = _parametric(eng, tmp_path, ours, parameters, dict(zip("xy", eng.body_names())))
+
+        def limits():
+            return box()["min"][2], box()["max"][2]
+
+        assert limits() == pytest.approx((5.0, 26.0))
+        eng.execute("parameters.change", {"name": "one", "expression": "1 mm"})
+        assert limits() == pytest.approx((6.0, 26.0))
+        eng.execute("parameters.change", {"name": "two", "expression": "2 mm"})
+        assert limits() == pytest.approx((6.0, 28.0))
+
+
+def test_what_a_side_stops_at_is_kept_with_the_way_the_face_looks():
+    plane = ((0.0, 0.0, 5.0), (0.0, 0.0, 1.0))
+    ours = _extrude(profile_kind="sketch_regions", termination="to_face", length_mm=None, to_face_plane=plane)
+    face = {"type": "BRepFace", "point_in_sketch": [1.0, 2.0, 5.0], "outward_in_sketch": [0.0, 0.0, -1.0]}
+    corner = {"type": "BRepVertex", "point_in_sketch": [1.0, 2.0, 5.0]}
+    leaning = {**face, "outward_in_sketch": [0.0, 0.6, 0.8]}
+    for entity, stop in (
+        (face, Stop((1.0, 2.0, 5.0), -1)),
+        (corner, Stop((1.0, 2.0, 5.0))),
+        (leaning, None),
+        ({"type": "BRepFace", "point_in_sketch": [1.0, 2.0, 5.0]}, None),
+    ):
+        design = _design(ours, [_sketch("a", *_square("a", 0, 0, 10))])
+        record = {"operation": "new_body", "sides": [{"kind": "to_entity", "entity": entity}]}
+        laid = definitions.overlay(design, _sidecar(record)).features[-1]
+        assert laid.extrude.stops == (stop, None)
+        assert laid.from_fusion == ()
 
 
 def _standing(on, planes=()) -> tuple[Design, dict]:
@@ -639,7 +688,7 @@ def _point_shape(x, y) -> dict:
     return {"type": "SketchPoint", "at": [x, y]}
 
 
-def _constrained(constraints, held=(), dimensions=()) -> tuple[Sketch, list[str]]:
+def _constrained(constraints, held=(), dimensions=(), fixed=()) -> tuple[Sketch, list[str]]:
     """A square with a point of its own on one side and an arc, given Fusion's constraints."""
 
     def point(name, x, y):
@@ -656,7 +705,12 @@ def _constrained(constraints, held=(), dimensions=()) -> tuple[Sketch, list[str]
     typed = (SketchDimension("distance", "d3", {}),)
     sketch = dataclasses.replace(_sketch("a", *entities), constraints=tuple(held), typed_dimensions=typed)
     design = _design(_extrude(), [sketch])
-    record = {**_plane(0, "Esquisse1"), "constraints": constraints, "dimensions": list(dimensions)}
+    record = {
+        **_plane(0, "Esquisse1"),
+        "constraints": constraints,
+        "dimensions": list(dimensions),
+        "fixed": list(fixed),
+    }
     laid = definitions.overlay(design, _sidecar({"profiles": []}, planes=[record]))
     return laid.sketches["a"], [w for w in laid.warnings if "constraint" in w]
 
@@ -730,3 +784,97 @@ def test_a_dimension_fusion_only_measures_is_marked_driven():
     driven = {"type": "SketchLinearDimension", "driving": False, "parameter": "d3"}
     assert _constrained([], dimensions=[driven])[0].typed_dimensions[0].driven
     assert not _constrained([], dimensions=[{**driven, "driving": True}])[0].typed_dimensions[0].driven
+
+
+def test_a_dimension_the_file_does_not_type_is_fusion_s_and_one_it_types_is_its_own():
+    across = _line_shape((10.0, 0.0), (10.0, 10.0))
+    arc = {"type": "SketchArc", "centre": [5.0, 5.0], "radius": 2.0, "start": [3.0, 5.0], "end": [7.0, 5.0]}
+    between = {"type": "SketchLinearDimension", "entityOne": _point_shape(4.0, 0.0), "entityTwo": across}
+    offset = {"type": "SketchOffsetDimension", "line": SIDE, "entityTwo": _line_shape((10, 10), (0, 10))}
+    sketch, _ = _constrained(
+        [],
+        dimensions=[
+            {**between, "parameter": "d3", "driving": True},
+            {**between, "parameter": "d4", "driving": True, "orientation": 1},
+            {**between, "parameter": "d5", "driving": False, "orientation": 0},
+            {**offset, "parameter": "d6"},
+            {"type": "SketchRadialDimension", "entity": arc, "parameter": "d7"},
+            {"type": "SketchAngularDimension", "lineOne": SIDE, "lineTwo": across, "parameter": "d8"},
+            {**between, "entityTwo": {"type": "origin"}, "parameter": "d9", "orientation": 0},
+            {**between, "entityTwo": _line_shape((1, 1), (2, 2)), "parameter": "d10"},
+        ],
+    )
+
+    def held(entity):
+        return {"kind": "entity", "entity": entity}
+
+    assert [(d.parameter, d.definition, d.driven) for d in sketch.typed_dimensions] == [
+        ("d3", {}, False),
+        ("d4", {"kind": "horizontal_distance", "first": held("p"), "second": held("a1")}, False),
+        ("d5", {"kind": "distance", "entities": ["p", "a1"]}, True),
+        ("d6", {"kind": "distance", "entities": ["a0", "a2"]}, False),
+        ("d7", {"kind": "radius", "entity": "arc"}, False),
+        ("d8", {"kind": "angle", "first": held("a0"), "second": held("a1")}, False),
+        (
+            "d9",
+            {"kind": "distance_loci", "first": held("p"), "second": {"kind": "frame", "frame": "origin"}},
+            False,
+        ),
+    ]
+
+
+def test_what_fusion_holds_fixed_is_fixed():
+    sketch, _ = _constrained([], fixed=[SIDE, _line_shape((1.0, 1.0), (2.0, 1.0))])
+    assert [c.definition for c in sketch.constraints] == [{"kind": "fixed", "entity": "a0"}]
+
+
+def test_a_sketch_on_a_round_face_moves_with_it(tools, tmp_path):
+    """No straight edge lies in it: a point of its rim says how high it is."""
+    ground = StandsOn((0.0, 0.0, 10.0), (0.0, 0.0, 1.0))
+    sketch = dataclasses.replace(_sketch("d", *_square("d", 2, 2, 3), z=10.0), stands_on=ground)
+    with Engine(tools.solidcraft_cli, [tmp_path]) as eng:
+        eng.new_design()
+        eng.execute("parameters.add", {"name": "h", "expression": "10 mm", "unit": "mm"})
+        eng.execute("solid.cylinder", {"radius": 8, "height": "h", "base": [0, 0, 0]})
+        design = Design("", [], {"d": sketch}, [], [])
+        ctx = Context(eng, design, {}, {}, {}, {"b": eng.body_names()[0]}, {})
+        build_sketch(sketch, "Sketch1", ctx)
+        eng.execute("parameters.change", {"name": "h", "expression": "12 mm"})
+        plane = eng.query("sketch.inspect", {"sketch": "Sketch1"})["plane"]
+    assert plane["origin"][2] == pytest.approx(12.0)
+
+
+def test_two_limits_on_one_side_run_to_the_face_where_the_farther_is_one(tools, tmp_path):
+    ours = _extrude(
+        extent_kind="two_sided",
+        length_mm=2.0,
+        distance_param="near",
+        second_termination="to_face",
+        second_to_face_plane=((55.0, 5.0, 26.0), (0.0, 0.0, 1.0)),
+    )
+    with Engine(tools.solidcraft_cli, [tmp_path]) as eng:
+        eng.new_design()
+        eng.execute("parameters.add", {"name": "h", "expression": "26 mm", "unit": "mm"})
+        eng.execute("solid.box", {"length": 10, "width": 10, "height": "h", "corner": [50, 0, 0]})
+        parameters = [("near", "AlongDistance", "2 mm", "mm", 2.0)]
+        box = _parametric(eng, tmp_path, ours, parameters, {"x": eng.body_names()[0]})
+        assert (box()["min"][2], box()["max"][2]) == pytest.approx((22.0, 26.0))
+        eng.execute("parameters.change", {"name": "h", "expression": "28 mm"})
+        eng.execute("parameters.change", {"name": "near", "expression": "3 mm"})
+        assert (box()["min"][2], box()["max"][2]) == pytest.approx((23.0, 28.0))
+
+
+def test_a_sketch_moves_with_its_own_body_where_another_is_as_high(tools, tmp_path):
+    ground = StandsOn((0.0, 0.0, 10.0), (0.0, 0.0, 1.0), body="b")
+    sketch = dataclasses.replace(_sketch("d", *_square("d", 2, 2, 3), z=10.0), stands_on=ground)
+    with Engine(tools.solidcraft_cli, [tmp_path]) as eng:
+        eng.new_design()
+        eng.execute("parameters.add", {"name": "h", "expression": "10 mm", "unit": "mm"})
+        eng.execute("solid.box", {"length": 9, "width": 9, "height": 10, "corner": [30, 0, 0]})
+        eng.execute("solid.cylinder", {"radius": 8, "height": "h", "base": [0, 0, 0]})
+        names = dict(zip(("other", "b"), eng.body_names()))
+        ctx = Context(eng, Design("", [], {"d": sketch}, [], []), {}, {}, {}, names, {})
+        build_sketch(sketch, "Sketch1", ctx)
+        eng.execute("parameters.change", {"name": "h", "expression": "12 mm"})
+        plane = eng.query("sketch.inspect", {"sketch": "Sketch1"})["plane"]
+    assert plane["origin"][2] == pytest.approx(12.0)

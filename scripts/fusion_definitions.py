@@ -140,7 +140,18 @@ def _entity(entity, sketch=None) -> dict | None:
         out["point"] = _mm(point)
         if sketch is not None:
             out["point_in_sketch"] = _try(lambda: _mm(sketch.modelToSketchSpace(point)))
+            if out["type"] == "BRepFace":
+                out["outward_in_sketch"] = _try(lambda: _outward(entity, point, sketch))
     return out
+
+
+def _outward(face, point, sketch) -> list[float]:
+    """The way out of the body at a point of its face, in the sketch's coordinates."""
+    _found, normal = face.evaluator.getNormalAtPoint(point)
+    tip = point.copy()
+    tip.translateBy(normal)
+    here, there = sketch.modelToSketchSpace(point), sketch.modelToSketchSpace(tip)
+    return [there.x - here.x, there.y - here.y, there.z - here.z]
 
 
 def _sketch_ref(sketch) -> dict:
@@ -438,10 +449,18 @@ def _dimensions(sketch) -> list[dict]:
             "driving": _try(lambda d=d: d.isDriving),
             "parameter": _try(lambda d=d: d.parameter.name),
             "expression": _try(lambda d=d: d.parameter.expression),
+            "orientation": _try(lambda d=d: d.orientation),
             **_members(d, sketch),
         }
         for d in _collection(_try(lambda: sketch.sketchDimensions))
     ]
+
+
+def _fixed(sketch) -> list[dict]:
+    """The curves and points fixed by hand: a projected one is held by what it is projected from."""
+    drawn = (*_collection(sketch.sketchCurves), *_collection(sketch.sketchPoints))
+    held = [e for e in drawn if _try(lambda e=e: e.isFixed) and not _try(lambda e=e: e.isReference)]
+    return [shape for e in held if (shape := _drawn(e, sketch)) and shape["type"] != "origin"]
 
 
 def _box(box) -> list[float] | None:
@@ -555,6 +574,7 @@ def _definitions(design) -> dict:
                         "texts": texts,
                         "constraints": _constraints(entity),
                         "dimensions": _dimensions(entity),
+                        "fixed": _try(lambda e=entity: _fixed(e)),
                     }
                 )
             elif record["type"] in _EXPORTED:

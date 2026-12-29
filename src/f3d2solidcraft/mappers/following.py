@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import re
 
 from f3d2solidcraft.engine import CommandRefused, roll_back
 from f3d2solidcraft.geometry import _cross
@@ -17,6 +18,8 @@ VERTEX_DUST = 1e-5
 # Where a level is measured from, in mm behind it: a dimension has no sign, so it is taken from far
 # enough that what it stands for does not cross it when a parameter moves.
 LEVEL_FROM = 1000.0
+# The features named in what the engine calls an edge, as `F5` in `F5:side:l7|F5:top`.
+_MADE_BY = re.compile(r"\bF\d+\b")
 
 
 def followed(ctx: Context, sketch: Sketch, plane: dict, normal: Vec3, warnings: list[str]) -> dict:
@@ -69,10 +72,15 @@ def _level(ctx: Context, on: StandsOn) -> str | None:
     tip = placed_point(ctx, tuple(p + n for p, n in zip(on.point, on.normal)))
     normal = tuple(t - p for t, p in zip(tip, point))
     height = sum(p * n for p, n in zip(point, normal))
-    key = (*(round(n, 6) + 0.0 for n in normal), round(height, 5) + 0.0, *(() if on.whole else point))
+    key = (
+        on.body,
+        *(round(n, 6) + 0.0 for n in normal),
+        round(height, 5) + 0.0,
+        *(() if on.whole else point),
+    )
     if key in ctx.levels:
         return ctx.levels[key]
-    found = _mark(ctx, point, normal, on.whole)
+    found = _mark(ctx, point, normal, on)
     if found is None:
         return None
     body, pick, beside = found
@@ -100,33 +108,41 @@ def _level(ctx: Context, on: StandsOn) -> str | None:
     return name
 
 
-def _mark(ctx: Context, point, normal, whole: bool) -> tuple[str, dict, list[float]] | None:
+def _mark(ctx: Context, point, normal, on: StandsOn) -> tuple[str, dict, list[float]] | None:
     """What of a rebuilt body tells a place, how to pick it and the way it runs across the normal.
 
-    For a whole face, a straight edge in its plane: the one with the shortest name, which the fewest
-    features made and the engine finds again the surest. Else the vertex at the point.
+    For a whole face, a straight edge in its plane, or a vertex there where it has none, as a round one.
+    Of several, the one the fewest features made, then the shortest name: the engine finds again what
+    one feature made whatever the others become. Else the vertex at the point.
     """
 
     def off(p) -> float:
         return abs(sum((a - b) * n for a, b, n in zip(p, point, normal)))
 
+    def rank(edge) -> tuple[int, int]:
+        name = str(edge.get("name"))
+        return len(set(_MADE_BY.findall(name))), len(name)
+
+    whole = on.whole
     live = set(ctx.engine.body_names())
+    its = ctx.body_names.get(on.body)
     straight, ends = [], []
-    for body in dict.fromkeys(n for n in ctx.body_names.values() if n in live):
+    for body in [its] if its in live else dict.fromkeys(n for n in ctx.body_names.values() if n in live):
         for edge in ctx.engine.query("model.edges", {"body": body}).get("edges") or []:
             a, b, mid = edge["start"], edge["end"], edge["mid"]
-            ends += [(body, p) for p in (a, b) if math.dist(p, point) <= VERTEX_DUST]
+            if whole and max(off(a), off(b), off(mid)) > VERTEX_DUST:
+                continue
             middle = [(p + q) / 2 for p, q in zip(a, b)]
-            line = math.dist(a, b) > VERTEX_DUST and math.dist(middle, mid) <= VERTEX_DUST
-            if whole and line and max(off(a), off(b)) <= VERTEX_DUST:
-                straight.append((len(str(edge.get("name"))), body, edge))
+            if whole and math.dist(a, b) > VERTEX_DUST and math.dist(middle, mid) <= VERTEX_DUST:
+                straight.append((rank(edge), body, edge))
+            ends += [(rank(edge), body, p) for p in (a, b) if whole or math.dist(p, point) <= VERTEX_DUST]
     if straight:
         _, body, edge = min(straight, key=lambda s: s[0])
         length = math.dist(edge["start"], edge["end"])
         return body, {"edge": edge["mid"]}, [(q - p) / length for p, q in zip(edge["start"], edge["end"])]
-    if whole or not ends:
+    if not ends:
         return None
     least = min(range(3), key=lambda i: abs(normal[i]))
     beside = _cross(normal, tuple(1.0 if i == least else 0.0 for i in range(3)))
-    body, vertex = ends[0]
+    _, body, vertex = min(ends, key=lambda e: e[0])
     return body, {"vertex": list(vertex)}, [c / math.dist(beside, (0, 0, 0)) for c in beside]

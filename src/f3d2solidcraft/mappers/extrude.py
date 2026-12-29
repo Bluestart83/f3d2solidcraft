@@ -266,29 +266,92 @@ def _followed(ctx: Context, feature: Feature, extent: dict) -> list[dict]:
     and its offset past the face are the parameters Fusion keeps for them, which are there at zero too.
     The engine may take one and not the other, so each is offered with and without the tapers.
     """
-    ex = feature.extrude
-    reach = {k: v for k, v in extent.items() if k != "start_offset"}
-    reached = dict(extent)
-    sides = (
-        ("distance", "to", "to_offset", ex.termination, ex.to_face_plane, "Side1Offset"),
-        ("distance2", "to2", "to_offset2", ex.second_termination, ex.second_to_face_plane, "Side2Offset"),
-    )
-    for distance, to, offset, termination, plane, role in sides:
-        point = _face_on(ctx, plane) if termination == "to_face" and plane and distance in reach else None
-        if point is not None and "start_offset" not in extent:
-            del reached[distance]
-            reached |= {to: point, **({"extend_to_face": True} if to == "to" else {})}
-        if to in reached and (past := _owned(ctx, feature, role)) is not None:
-            reached[offset] = past
-    tapers = {"taper": _owned(ctx, feature, "TaperAngle"), "taper2": _owned(ctx, feature, "Side2TaperAngle")}
-    tapers = {k: v for k, v in tapers.items() if v is not None and (k == "taper" or "distance2" in reached)}
-    ways = [{**reached, **tapers}, reached, {**extent, **tapers}, extent]
+    swapped = "distance" in extent and "distance2" in extent and _swapped(ctx, feature)
+    tapers = {
+        "taper2" if swapped else "taper": _owned(ctx, feature, "TaperAngle"),
+        "taper" if swapped else "taper2": _owned(ctx, feature, "Side2TaperAngle"),
+    }
+    tapers = {k: v for k, v in tapers.items() if v is not None and (k == "taper" or "distance2" in extent)}
+    ways = []
+    for stated in (True, False):
+        reached = _reaching(ctx, feature, extent, swapped, stated)
+        if reached != extent:
+            ways += [{**reached, **tapers}, reached]
+    ways += [{**extent, **tapers}, extent]
     return [w for i, w in enumerate(ways) if w not in ways[:i]]
 
 
-def _face_on(ctx: Context, plane) -> list[float] | None:
-    """A point of the largest face the one rebuilt body has in a plane, or None for no body or several."""
+def _swapped(ctx: Context, feature: Feature) -> bool:
+    """Whether the first side's limit is the lower one along the direction (`_between`)."""
+    ex = feature.extrude
+    if "through_all" in (ex.termination, ex.second_termination):
+        return False
+    first, second = (_limit_along(ctx, feature, second=s)[0] for s in (False, True))
+    return first < second
+
+
+def _reaching(ctx: Context, feature: Feature, extent: dict, swapped: bool, stated: bool) -> dict:
+    """The extent with each side that stops at a flat face or a vertex told to stop there.
+
+    Fusion counts the offset the way the face looks, out of its body: read on six extrudes of private
+    designs changed in Fusion, 0.5 mm runs on past a face that looks the way the side runs and stops
+    short of one that looks back at it. At a vertex the one case read, a side against the sketch's
+    normal, stops short; the other way was never seen, and its offset is left out.
+    """
+    ex = feature.extrude
+    reached = dict(extent)
+    sides = (
+        (ex.termination, ex.to_face_plane, ex.stops[0], "Side1Offset"),
+        (ex.second_termination, ex.second_to_face_plane, ex.stops[1], "Side2Offset"),
+    )
+    if "start_offset" in extent:
+        if ex.extent_kind != "two_sided" or ex.origin_kind == "offset":
+            return reached
+        # Built from the nearer limit to the farther one (`_between`): the farther can still be a face.
+        limits = [_limit_along(ctx, feature, second=s)[0] for s in (False, True)]
+        if max(limits) <= 0.0:
+            return reached
+        sides, swapped = (sides[limits.index(max(limits))],), False
+    names = (("distance", "to", "to_offset"), ("distance2", "to2", "to_offset2"))
+    for (distance, to, offset), side in zip(names, sides[::-1] if swapped else sides):
+        termination, plane, stop, role = side
+        past = _owned(ctx, feature, role)
+        if to in reached:  # a curved face, already told
+            if past is not None:
+                reached[offset] = past
+            continue
+        if termination != "to_face" or plane is None or distance not in reached:
+            continue
+        runs = _plane_along(ctx, feature, plane) * (-1.0 if ex.reversed else 1.0)
+        if stated:
+            point = _in_place(ctx, ex.sketch, stop.point) if stop is not None else None
+            # As if the vertex looked along the normal.
+            outward = None if stop is None else stop.outward or (1 if runs < 0 else None)
+        else:
+            point, outward = _face_on(ctx, plane, ex.sketch)
+        if point is None:
+            continue
+        del reached[distance]
+        reached |= {to: point, **({"extend_to_face": True} if to == "to" else {})}
+        if past is not None and outward is not None:
+            reached[offset] = past if outward * runs > 0 else negated(past)
+    return reached
+
+
+def _in_place(ctx: Context, sketch: str | None, point) -> list[float]:
+    """A point given in the coordinates of the component a sketch is in, in the world's."""
     from f3d2solidcraft.mappers.components import holder_of, world_transform
+
+    return _moved(world_transform(ctx, holder_of(ctx, sketch) or ""), point)
+
+
+def _face_on(ctx: Context, plane, sketch: str | None) -> tuple[list[float] | None, int | None]:
+    """A point of the largest face the one rebuilt body has in a plane, and the way it looks.
+
+    No point where no body has one or several do, and no way (along the sketch's normal, 1 or -1) where
+    the body has faces there that look both ways.
+    """
+    from f3d2solidcraft.mappers.components import holder_of, placed_frame, world_transform
     from f3d2solidcraft.mappers.faces import _same_surface
 
     wanted = {"kind": "plane", "origin": plane[0], "normal": plane[1]}
@@ -299,8 +362,20 @@ def _face_on(ctx: Context, plane) -> list[float] | None:
         faces = ctx.engine.query("model.faces", {"body": name}).get("faces") or []
         there = [f for f in faces if _same_surface(wanted, f, placement)]
         if there:
-            found.append(max(there, key=lambda f: float(f.get("area") or 0.0)))
-    return list(found[0]["point"]) if len(found) == 1 else None
+            found.append(there)
+    if len(found) != 1:
+        return None, None
+    point = list(max(found[0], key=lambda f: float(f.get("area") or 0.0))["point"])
+    drawn = ctx.design.sketches.get(sketch)
+    if drawn is None or drawn.frame is None:
+        return point, None
+    normal = placed_frame(ctx, holder_of(ctx, sketch) or "", drawn.frame).normal
+    looks = {
+        1 if sum(a * b for a, b in zip(f["plane_normal"], normal)) > 0 else -1
+        for f in found[0]
+        if f.get("plane_normal")
+    }
+    return point, looks.pop() if len(looks) == 1 else None
 
 
 def _run(ctx: Context, feature: Feature, params: dict, extent: dict) -> dict:

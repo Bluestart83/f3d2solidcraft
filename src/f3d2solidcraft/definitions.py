@@ -27,8 +27,10 @@ from f3d2solidcraft.model import (
     Revolve,
     Sketch,
     SketchConstraint,
+    SketchDimension,
     SketchEntity,
     StandsOn,
+    Stop,
 )
 
 FORMAT = "f3d2solidcraft.fusion-definitions"
@@ -225,10 +227,22 @@ class _Overlay:
             for d in record.get("dimensions") or []
             if d.get("driving") is False and d.get("parameter")
         }
-        dimensions = tuple(
+        dimensions = [
             dataclasses.replace(d, driven=True) if d.parameter in driven and not d.foreign else d
             for d in sketch.typed_dimensions
-        )
+        ]
+        typed = {d.parameter for d in dimensions if not d.foreign}
+        for theirs in record.get("dimensions") or []:
+            name = theirs.get("parameter")
+            if name and name not in typed and (read := _dimension(sketch, theirs)) is not None:
+                dimensions.append(SketchDimension(read["kind"], name, read, driven=name in driven))
+        dimensions = tuple(dimensions)
+        for shape in record.get("fixed") or []:
+            entity = _found(sketch, shape)
+            read = {"kind": "fixed", "entity": entity}
+            if entity is not None and _same_constraint("fixed", read) not in held:
+                held.add(_same_constraint("fixed", read))
+                added.append(SketchConstraint("fixed", read))
         if missed:
             self.warnings.append(
                 f"definitions: {missed} constraint(s) of sketch {record.get('name')} are on entities the file "
@@ -304,7 +318,13 @@ class _Overlay:
         face = _place(on)
         if face is None or abs(abs(_dot(face[1], normal)) - 1.0) > PARALLEL:
             return [], None
-        return [], StandsOn(face[0], tuple(normal))
+        return [], StandsOn(face[0], tuple(normal), body=self._made(on))
+
+    def _made(self, face: dict) -> str | None:
+        """The one body of the feature that made a face, or None."""
+        place = self.at.get((face.get("made_by") or {}).get("index"))
+        outputs = self.features[place].outputs if place is not None else ()
+        return outputs[0] if len(outputs) == 1 else None
 
     def _cap(self, face: dict) -> tuple[Extrude, Frame] | None:
         """The extrude whose cap a face is and its sketch's frame, where both are read."""
@@ -381,7 +401,7 @@ class _Overlay:
         except Mismatch as exc:
             self.warnings.append(f"definitions: {feature.name} is left as the file has it: {exc}")
             return
-        if parts:
+        if parts or filled != feature:
             self.features[place] = dataclasses.replace(filled, from_fusion=tuple(parts))
 
     def _frame(self, picks: tuple[FusionPick, ...]) -> tuple[str, Frame]:
@@ -427,6 +447,7 @@ class _Overlay:
         if tapers:
             raise Mismatch("it tapers, which this converter does not build")
         ours, filled = _extent(ours, record.get("start") or {}, sides, frame)
+        ours = dataclasses.replace(ours, stops=_stops(ours, sides, frame))
         parts += filled
         return dataclasses.replace(feature, extrude=ours, definition_kind="extrude"), parts
 
@@ -533,6 +554,12 @@ _CONSTRAINTS = {
     "HorizontalConstraint": ("horizontal", "line", None),
     "VerticalConstraint": ("vertical", "line", None),
 }
+# Fusion's dimensions between two entities, by the members that hold them.
+_DIMENSIONS = {
+    "SketchLinearDimension": ("entityOne", "entityTwo"),
+    "SketchOffsetDimension": ("line", "entityTwo"),
+    "SketchAngularDimension": ("lineOne", "lineTwo"),
+}
 _ORIGIN = "origin"
 
 
@@ -559,6 +586,28 @@ def _constraint(sketch: Sketch, theirs: dict) -> dict | None:
     if kind == "midpoint":
         return {"kind": kind, "point": first, "entity": second}
     return {"kind": kind, "first": first, "second": second}
+
+
+def _dimension(sketch: Sketch, theirs: dict) -> dict | None:
+    """One of Fusion's dimensions as the record the reader gives for the file's own, or None."""
+    kind = theirs.get("type")
+    if kind in ("SketchDiameterDimension", "SketchRadialDimension"):
+        entity = _found(sketch, theirs.get("entity"))
+        size = "diameter" if kind == "SketchDiameterDimension" else "radius"
+        return {"kind": size, "entity": entity} if entity not in (None, _ORIGIN) else None
+    if kind not in _DIMENSIONS:
+        return None
+    first, second = (_found(sketch, theirs.get(k)) for k in _DIMENSIONS[kind])
+    if first is None or second is None or first == second:
+        return None
+    if kind == "SketchAngularDimension":
+        return {"kind": "angle", "first": _locus(first), "second": _locus(second)}
+    along = {1: "horizontal", 2: "vertical"}.get(theirs.get("orientation"))
+    if kind == "SketchLinearDimension" and along is not None:
+        return {"kind": f"{along}_distance", "first": _locus(first), "second": _locus(second)}
+    if _ORIGIN in (first, second):
+        return {"kind": "distance_loci", "first": _locus(first), "second": _locus(second)}
+    return {"kind": "distance", "entities": [first, second]}
 
 
 def _locus(entity: str) -> dict:
@@ -743,6 +792,26 @@ def _extent(ours: Extrude, start: dict, sides: list[dict], frame: Frame | None) 
         )
         parts.append(f"where its second side stops ({side['said']})")
     return ours, parts
+
+
+def _stops(ours: Extrude, sides: list[dict], frame: Frame | None) -> tuple[Stop | None, Stop | None]:
+    """The face or the vertex each side stops at, for the extrude to follow it."""
+
+    def stop(termination: str, side: dict) -> Stop | None:
+        entity = side.get("entity") or {}
+        kind, at, out = (entity.get(k) for k in ("type", "point_in_sketch", "outward_in_sketch"))
+        if frame is None or termination != "to_face" or at is None:
+            return None
+        if kind == "BRepVertex":
+            return Stop(_lift(frame, at))
+        if kind == "BRepFace" and out is not None and abs(abs(out[2]) - 1.0) <= AGREEMENT:
+            return Stop(_lift(frame, at), 1 if out[2] > 0 else -1)
+        return None
+
+    if len(sides) != (2 if ours.extent_kind == "two_sided" else 1):
+        return None, None
+    second = stop(ours.second_termination, sides[1]) if len(sides) == 2 else None
+    return stop(ours.termination, sides[0]), second
 
 
 def _unread(termination: str, target: object) -> bool:
