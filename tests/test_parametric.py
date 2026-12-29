@@ -172,6 +172,7 @@ def test_a_body_that_comes_apart_is_the_same_matter_in_one_piece_or_two():
         "bodies +0 for +1",
     )
     shorter = [parametric.truth(_box(23.0))]
+    assert parametric.volume_gap((start, halves), (start, shorter), [(0, 0)]) == pytest.approx(0.9)
     assert parametric.judge((start, halves), (start, shorter), [(0, 0)])[0] == parametric.DIFFERENT
 
 

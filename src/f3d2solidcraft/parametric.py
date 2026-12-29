@@ -319,7 +319,8 @@ def volume_gap(
     """How far one change of volume is from Fusion's, as a share of it, or None where none can be told."""
     (f0, f1), (c0, c1) = fusion, ours
     if len(f1) != len(f0) or len(c1) != len(c0):
-        return None
+        there, here = _volume(f1) - _volume(f0), _volume(c1) - _volume(c0)
+        return abs(here - there) / abs(there) if there else None
     gaps = []
     for i, j in pairs:
         there, here = _shift(f0[i], f1[i])["volume"], _shift(c0[j], c1[j])["volume"]
