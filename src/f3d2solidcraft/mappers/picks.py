@@ -7,7 +7,7 @@ from dataclasses import dataclass
 
 from f3d2solidcraft.geometry import point_in_polygon, polygon_area, polygon_centroid
 from f3d2solidcraft.mappers import Context, Unsupported
-from f3d2solidcraft.mappers.extrude import engine_profiles
+from f3d2solidcraft.mappers.extrude import engine_profiles, picking
 from f3d2solidcraft.mappers.faces import _same_surface
 from f3d2solidcraft.model import FusionPick, Vec3
 
@@ -126,7 +126,7 @@ def selections(ctx: Context, picks: tuple[FusionPick, ...]) -> list[Selection]:
         else:
             profiles = region_indexes(ctx, members, name)
             said = f"{len(members)} region(s) of '{name}'"
-        out.append(Selection({"sketch": name, "profiles": profiles}, said, sketch=sid))
+        out.append(Selection({"sketch": name, **picking(profiles)}, said, sketch=sid))
     return out
 
 

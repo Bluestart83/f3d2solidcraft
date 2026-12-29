@@ -633,6 +633,15 @@ def _trial(
             ctx.oracle.charge()
 
 
+def picking(profiles) -> dict:
+    """How a command is told the regions it takes: these, each exactly as it is.
+
+    Left to itself, the engine takes a drawn profile whole where a curve linked to another sketch or a
+    body cuts it in regions: read on a private design, 4 regions named were 6 taken.
+    """
+    return {"profiles": profiles, **({"exact_regions": True} if isinstance(profiles, list) else {})}
+
+
 def engine_profiles(ctx: Context, sketch_name: str) -> list[dict]:
     """Every region SolidCraft finds in this sketch, in its own order, as the engine reports them.
 
@@ -1283,7 +1292,7 @@ def _infer_regions(
             raise Unsupported(out_of_budget(ctx.oracle))
         params = {
             "sketch": sketch_name,
-            "profiles": indexes,
+            **picking(indexes),
             **extent,
             **direction,
             "operation": operation,
@@ -1314,7 +1323,7 @@ def _infer_regions(
                 raise Unsupported(out_of_budget(ctx.oracle))
             params = {
                 "sketch": sketch_name,
-                "profiles": indexes,
+                **picking(indexes),
                 **extent,
                 **direction,
                 "operation": operation,
@@ -2264,7 +2273,7 @@ def map_extrude(feature: Feature, ctx: Context) -> list[str] | tuple[str, list[s
                 inferred = True
     params = {
         "sketch": sketch_name,
-        "profiles": picks,
+        **picking(picks),
         **extent,
         "direction": "negative" if ex.reversed else "positive",
         "operation": _OPERATIONS[ex.op],
@@ -2337,7 +2346,7 @@ def map_extrude(feature: Feature, ctx: Context) -> list[str] | tuple[str, list[s
         )
         warnings.extend(measured_warnings)
         inferred = True
-        params["profiles"] = picks
+        params |= picking(picks)
         # No overlap trigger this time: `_measured` picked these regions by what each one puts
         # inside the finished body, so asking the trigger again would answer a measurement with a
         # heuristic. `_join_misplaced` stays — that one is itself a measurement against the

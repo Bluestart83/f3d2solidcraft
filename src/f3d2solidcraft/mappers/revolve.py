@@ -9,7 +9,7 @@ from f3d2solidcraft.engine import CommandRefused, rolled_back
 from f3d2solidcraft.geometry import UnsupportedGeometry, _cross, boundary_polygon, profile_polygon
 from f3d2solidcraft.mappers import JOIN_TOUCHING, Context, Unsupported, definition, register
 from f3d2solidcraft.mappers.components import holder_of, world_transform
-from f3d2solidcraft.mappers.extrude import _infer_regions, declared_regions, engine_profiles
+from f3d2solidcraft.mappers.extrude import _infer_regions, declared_regions, engine_profiles, picking
 from f3d2solidcraft.mappers.outputs import name_outputs, no_target
 from f3d2solidcraft.mappers.params import follows
 from f3d2solidcraft.model import Feature, Frame, Vec3
@@ -210,7 +210,7 @@ def map_revolve(feature: Feature, ctx: Context) -> tuple[str, list[str]] | list[
         inferred = True
     params = {
         "sketch": sketch_name,
-        "profiles": profiles,
+        **picking(profiles),
         **turn,
         "operation": operation,
         "name": feature.name,
@@ -274,7 +274,7 @@ def _turned_shape(
     """The analytic face counts and cylinder radii of the body this subset's revolve leaves."""
     params = {
         "sketch": sketch_name,
-        "profiles": subset,
+        **picking(subset),
         **turn,
         "operation": operation,
         "name": "f3d2solidcraft trial",

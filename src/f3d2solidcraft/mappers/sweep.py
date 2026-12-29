@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from f3d2solidcraft.mappers import JOIN_TOUCHING, Context, Unsupported, definition, register
 from f3d2solidcraft.mappers.components import placed_point
-from f3d2solidcraft.mappers.extrude import declared_regions, engine_profiles
+from f3d2solidcraft.mappers.extrude import declared_regions, engine_profiles, picking
 from f3d2solidcraft.mappers.outputs import name_outputs, no_target
 from f3d2solidcraft.mappers.picks import region_indexes
 from f3d2solidcraft.model import Feature, Sweep
@@ -94,7 +94,7 @@ def map_sweep(feature: Feature, ctx: Context) -> list[str]:
         )
     params = {
         "sketch": sketch_name,
-        "profiles": profiles,
+        **picking(profiles),
         **path,
         "operation": operation,
         "name": feature.name,
