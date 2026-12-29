@@ -49,9 +49,9 @@ def test_convert_writes_design_and_report(sample_f3d, tools, tmp_path):
     # the mapper measures and rebuilds — so the rebuild check is exercised now and runs on the
     # parameter `fusion_d11` without error (spec section 95).
     # Lot 3: the one finished body is the replay's own lot 3 (surface extrude, Delete Face, joins onto every target the file names), and the
-    # rebuild check runs on `fusion_d5`.
+    # exercise moves it by `fusion_d5` among others.
     assert report["bodies"] == {"native": 1, "imported": 0}
-    assert report["verification"]["rebuild_parameter"] == "fusion_d5"
+    assert "fusion_d5" in report["verification"]["exercise"]["moved"]
     assert report["verification"]["rebuild_error"] is None
     # What the run spent of the oracle travels with the counts, and a run that crossed the clock
     # ceiling would say so here instead of in nobody's notes (§131). Under CADIR 11 this sample asks
@@ -174,7 +174,7 @@ def test_convert_summary_says_where_bodies_come_from(sample_f3d, tools, tmp_path
     assert main(["convert", str(sample_f3d), "-o", str(tmp_path / "box.solidcraft")]) == 0
     text = capsys.readouterr().out
     assert "  bodies: 1 native, 0 imported" in text  # its one body is the replay's own (lot 3)
-    assert "  rebuild: fusion_d5 ok" in text
+    assert "  parametric: not proven against Fusion: 28 of 31 parameters move the design" in text
     assert "  verified: yes" in text
 
 

@@ -128,7 +128,7 @@ diseño.f3d
   bodies: 3 matched, 0 missing, 0 extra
   bodies: 2 native, 1 imported
   verified: yes
-  rebuild: fusion_d11 ok
+  parametric: not proven against Fusion: 9 of 11 parameters move the design, 2 change nothing
 ```
 
 Cómo leer el resumen:
@@ -142,7 +142,9 @@ Cómo leer el resumen:
 - `failed`: no se reconstruyó y no tenía un cuerpo que importar (por ejemplo, un plano de construcción).
 - `skipped`: estaba suprimida en Fusion.
 - `bodies: N native, M imported`: de dónde vienen los cuerpos finales.
-- `rebuild`: el conversor cambia un parámetro y comprueba que el diseño se siga reconstruyendo.
+- `parametric`: el conversor cambia cada parámetro en una centésima, de uno en uno, y dice cuántos mueven el
+  diseño, cuántos no cambian nada y cuántos lo rompen. No lo compara con Fusion: eso lo hace
+  `scripts/parameter_check.py`.
 
 El código de salida es `0` cuando el resultado coincide con el original, `2` cuando se guardó un diseño que difiere y
 `1` cuando hay errores. `--report` escribe todo lo anterior por operación, con el motivo de cada `fallback`, en JSON.

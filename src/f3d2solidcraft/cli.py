@@ -20,7 +20,7 @@ import zstandard
 from f3d2solidcraft import __version__, definitions
 from f3d2solidcraft.engine import BodyUnmeasurable, CommandRefused, Engine, EngineError
 from f3d2solidcraft.fallback import apply_fallback, name_bodies, original_step
-from f3d2solidcraft.mappers import MAPPERS
+from f3d2solidcraft.mappers import MAPPERS, fonts
 from f3d2solidcraft.mappers.components import reconcile_components
 from f3d2solidcraft.model import Design
 from f3d2solidcraft.oracle import Oracle, OracleUnavailable, PlacementsUnmeasurable
@@ -31,10 +31,9 @@ from f3d2solidcraft.report import build_report, summary
 from f3d2solidcraft.tools import ToolFailed, ToolMissing, Tools, find_tools, long_path, tool_version
 from f3d2solidcraft.verify import (
     Verification,
-    check_rebuild,
     check_reopened,
     compare,
-    driving_parameter,
+    exercise_parameters,
     measure_shapes,
     original_bodies,
     settle_by_fusion,
@@ -79,7 +78,7 @@ def _in_engine(
     refuses to save to a network path (`\\\\server\\share\\...`) whatever it is allowed, so the
     converter copies the file to the user's folder itself (`convert`).
     """
-    with Engine(tools.solidcraft_cli, [tmp]) as eng:
+    with Engine(tools.solidcraft_cli, [tmp, *fonts.folders_for(design)]) as eng:
         eng.unmeasurable = set(unmeasurable)
         eng.new_design(out.stem)
         # Without the original to ask, the conversion still runs: every feature that
@@ -107,8 +106,7 @@ def _in_engine(
         # The bodies that stayed native lost nothing to the import but their colour, which the
         # import's STEP carries and the replay does not: put back the one Fusion binds to them.
         fallback_warnings += paint_native(ctx, result)
-        rebuild_parameter = driving_parameter(ctx, result)
-        rebuild_error = check_rebuild(ctx, result)
+        exercise = exercise_parameters(eng)
         # The placements the measurement below stands for, counted off the component graph: one
         # `component.list`, nothing measured.
         measured_placements = eng.placements_by_body()
@@ -163,8 +161,7 @@ def _in_engine(
             original,
             converted,
             fallback_warnings,
-            rebuild_parameter,
-            rebuild_error,
+            exercise,
             budget,
             placements_lost,
             reopened,
@@ -257,8 +254,7 @@ def convert(
                         original,
                         converted,
                         fallback_warnings,
-                        rebuild_parameter,
-                        rebuild_error,
+                        exercise,
                         budget,
                         placements_lost,
                         reopened,
@@ -305,10 +301,9 @@ def convert(
                     verification, original, converted, design.measured_by_fusion
                 )
             fallback_warnings += settle_by_shape(verification, shapes)
-            verification.rebuild_error = rebuild_error
+            verification.record_exercise(exercise)
             verification.placements_lost = placements_lost
             verification.reopen_errors = reopened
-            verification.rebuild_parameter = rebuild_parameter
             if verification.meshes:
                 fallback_warnings.append(
                     f"{len(verification.meshes)} mesh body(ies) left out of the verification, as a STEP "

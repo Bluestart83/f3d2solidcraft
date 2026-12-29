@@ -133,7 +133,7 @@ def test_a_design_is_saved_and_opened_again(tools, tmp_path):
 
 
 def test_a_parameter_change_rebuilds_what_it_drives(tools):
-    """What the rebuild check (`verify.check_rebuild`) relies on, on the engine it runs against.
+    """What the exercise of the parameters (`verify.exercise_parameters`) relies on, on the engine it runs against.
 
     The check nudges one parameter, requires the geometry to move and reads `errors` off both
     answers. No design the suite can convert without a private sample exercises it, so the engine

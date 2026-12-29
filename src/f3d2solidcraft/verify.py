@@ -2,14 +2,13 @@
 
 from __future__ import annotations
 
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
 from f3d2solidcraft.engine import CommandRefused, Engine, EngineError
 from f3d2solidcraft.fallback import same_body
-from f3d2solidcraft.mappers import Context
-from f3d2solidcraft.mappers.params import driver
-from f3d2solidcraft.replay import ReplayResult
+from f3d2solidcraft.parametric import driving_names
 
 # How far apart the surfaces of two bodies may lie, sampled both ways, and still be one shape whose
 # faces are only split differently: the box tolerance bodies are paired with (`fallback.same_body`).
@@ -28,6 +27,38 @@ class BodyMatch:
     @property
     def same_shape(self) -> bool:
         return self.faces_equal or (self.deviation_mm is not None and self.deviation_mm <= SHAPE_TOLERANCE)
+
+
+@dataclass
+class Exercise:
+    """What became of the design when each of its parameters was changed (`exercise_parameters`)."""
+
+    #: The parameters that move a body.
+    moved: list[str] = field(default_factory=list)
+    #: Those that a dimension or a feature follows, and that move nothing.
+    still: list[str] = field(default_factory=list)
+    #: Those nothing follows: listed in the design, and changing them can do nothing.
+    idle: list[str] = field(default_factory=list)
+    #: Those whose change is refused or breaks a feature, with what the engine says.
+    failed: dict[str, str] = field(default_factory=dict)
+    #: Those there was no time for.
+    untried: list[str] = field(default_factory=list)
+
+    def __str__(self) -> str:
+        """One line for the report. It never says proven: only a comparison with Fusion can."""
+        if not self.moved and not self.still and not self.failed:
+            return "NOT PROVEN: not exercised, so nothing says this design is parametric"
+        tried = len(self.moved) + len(self.still) + len(self.failed)
+        said = [f"not proven against Fusion: {len(self.moved)} of {tried} parameters move the design"]
+        for count, what in (
+            (len(self.still), "change nothing"),
+            (len(self.failed), "break it"),
+            (len(self.idle), "more are followed by nothing"),
+            (len(self.untried), "not tried"),
+        ):
+            if count:
+                said.append(f"{count} {what}")
+        return ", ".join(said)
 
 
 @dataclass
@@ -54,8 +85,10 @@ class Verification:
     #: What the saved file shows when it is opened again and the conversion did not: a feature that
     #: fails, a body gone or changed. The file is what the user gets, not the session it came from.
     reopen_errors: list[str] = field(default_factory=list)
+    #: What each parameter of the design does when it is changed; None where that was not tried.
+    exercise: Exercise | None = None
+    #: The first parameter whose change breaks the design, and the feature it breaks (`record_exercise`).
     rebuild_error: str | None = None
-    rebuild_parameter: str | None = None  # None: the rebuild check had nothing to exercise
     #: Why no comparison was made at all. Not the same as a comparison that found something
     #: wrong: here the original could not be read, so nothing is claimed about any body —
     #: every list above stays empty rather than calling the design's own bodies `extra`,
@@ -64,15 +97,26 @@ class Verification:
 
     @property
     def ok(self) -> bool:
+        """The saved design has the original's bodies. It says nothing of its parameters: `exercise` does.
+
+        A parameter that breaks the design is not held against its shape, because it may break it in
+        Fusion too (a wall as thick as the round it follows): only `parametric.check_parameters` tells.
+        """
         return (
             self.unverified is None
             and not self.missing
             and not self.extra
             and not self.placements_lost
             and all(m.same_shape for m in self.matched)
-            and self.rebuild_error is None
             and not self.reopen_errors
         )
+
+    def record_exercise(self, exercise: Exercise) -> None:
+        self.exercise = exercise
+        if exercise.failed:
+            name, said = next(iter(exercise.failed.items()))
+            more = f" (and {len(exercise.failed) - 1} more)" if len(exercise.failed) > 1 else ""
+            self.rebuild_error = f"changing {name}: {said}{more}"
 
 
 def original_bodies(engine: Engine, step: Path) -> list[dict]:
@@ -251,80 +295,81 @@ def _boxed(box: dict, corners: list[float]) -> bool:
     return all(abs(a - b) <= _SAME_BOX for a, b in zip(box["min"] + box["max"], corners))
 
 
-def native_names(ctx: Context, result: ReplayResult) -> set[str]:
-    """Bodies in the design now that the replay built (everything but the fallback imports)."""
-    return set(ctx.engine.body_names()) - set(result.imported_bodies)
+# What the exercise adds to a parameter: a hundredth, or this much (mm, degrees) to one at zero.
+_NUDGE = 0.01
+_NUDGE_FROM_ZERO = 0.1
+FULL_TURN = 360.0
+# How long the exercise may take. What it did not get to is said, and leaves the design unproven.
+EXERCISE_SECONDS = 120.0
 
 
-def _driving_fusion_parameter(ctx: Context, result: ReplayResult) -> str | None:
-    """Parameter driving the first mapped extrude whose output is still a native body at the end.
-
-    A distance that is an alias of another name (`d125 = LatchFrameThickness`) has no parameter of
-    its own in the design, so the one exercised is the name it restates (`params.driver`). A distance
-    that is a formula has no single parameter to nudge, so that extrude is passed over for the next.
-    """
-    native = native_names(ctx, result)
-    # inferred counts with exact: the check only asks whether changing a parameter rebuilds the
-    # design, and an inferred extrude whose body survives natively drives real geometry; whether
-    # that geometry matches Fusion is what the volume/bbox/face verification already answers.
-    mapped = {r.ordinal for r in result.features if r.status in ("exact", "inferred")}
-    drivers = (
-        driver(ctx, f.extrude.distance_param)
-        for f in sorted(ctx.design.features, key=lambda f: f.ordinal)
-        if f.extrude
-        and f.ordinal in mapped
-        and f.extrude.distance_param in ctx.param_names
-        and any(ctx.body_names.get(b) in native for b in f.outputs)
+def _nudged(parameter: dict) -> str:
+    """The expression that moves this parameter a little; one more for a count."""
+    value = float(parameter["value"])
+    if not parameter.get("unit") and value == round(value):
+        return repr(value + 1)
+    if parameter.get("unit") == "deg" and abs(value) * (1 + _NUDGE) > FULL_TURN:
+        return f"({parameter['expression']}) * {1 - _NUDGE}"
+    return (
+        f"({parameter['expression']}) * {1 + _NUDGE}" if value else f"{_NUDGE_FROM_ZERO} {parameter['unit']}"
     )
-    return next((name for name in drivers if name is not None), None)
 
 
-def driving_parameter(ctx: Context, result: ReplayResult) -> str | None:
-    """SolidCraft name of the parameter the rebuild check exercises, or None (not exercised)."""
-    fusion_name = _driving_fusion_parameter(ctx, result)
-    return ctx.param_names[fusion_name] if fusion_name else None
+def _geometry(engine: Engine) -> dict[str, list[float]]:
+    return {
+        b["name"]: [
+            b.get("volume_mm3") or 0.0,
+            *b["bbox"]["min"],
+            *b["bbox"]["max"],
+            *(b.get("center_of_mass") or ()),
+        ]
+        for b in engine.body_readings()
+        if b.get("bbox")
+    }
 
 
-def _geometry(engine: Engine) -> tuple[float, dict[str, list[float]]]:
-    rows = engine.body_readings()
-    boxes = {b["name"]: b["bbox"]["min"] + b["bbox"]["max"] for b in rows}
-    return engine.total_volume(rows), boxes
-
-
-def _changed(before: tuple[float, dict], after: tuple[float, dict], tol: float = 1e-6) -> bool:
-    (vol_a, boxes_a), (vol_b, boxes_b) = before, after
-    if abs(vol_a - vol_b) > tol or boxes_a.keys() != boxes_b.keys():
+def _changed(before: dict[str, list[float]], after: dict[str, list[float]], tol: float = 1e-6) -> bool:
+    if before.keys() != after.keys():
         return True
-    return any(abs(x - y) > tol for name in boxes_a for x, y in zip(boxes_a[name], boxes_b[name]))
+    return any(abs(x - y) > tol for name in before for x, y in zip(before[name], after[name]))
 
 
-def check_rebuild(ctx: Context, result: ReplayResult) -> str | None:
-    """Nudge the parameter driving a native extrude, require the geometry to move, always put it back."""
-    fusion_name = _driving_fusion_parameter(ctx, result)
-    if fusion_name is None:
-        return None
-    name = ctx.param_names[fusion_name]
-    original = ctx.param_expressions.get(fusion_name)
-    if original is None:
-        return f"no expression for {fusion_name}"
-    error: str | None = None
-    out: dict = {}
-    back: dict = {}
-    moved = False
-    try:
-        before = _geometry(ctx.engine)
-        out = ctx.engine.execute("parameters.change", {"name": name, "expression": f"({original}) * 1.01"})
-        moved = _changed(before, _geometry(ctx.engine))
-    except CommandRefused as exc:
-        error = f"changing {name} was refused: {exc.message}"
-    finally:
+def exercise_parameters(engine: Engine, seconds: float = EXERCISE_SECONDS) -> Exercise:
+    """Change every parameter of the design, one at a time, and say what each one does.
+
+    The user's parameters and the plain numbers of the features alike: both are what whoever opens the
+    design changes. One that only restates others is not changed, as they are. Each change is undone,
+    and the bodies are read again to see that it was.
+    """
+    out = Exercise()
+    listed = engine.query("parameters.list", {"filter": "all"})["parameters"]
+    drives = driving_names(listed)
+    before = _geometry(engine)
+    already = set(engine.timeline_errors())
+    end = time.monotonic() + seconds
+    for parameter in listed:
+        name = parameter["name"]
+        if name not in drives:
+            out.idle.append(name)
+            continue
+        if parameter.get("uses") or parameter.get("read_only") or parameter.get("value") is None:
+            continue
+        if time.monotonic() > end:
+            out.untried.append(name)
+            continue
         try:
-            back = ctx.engine.execute("parameters.change", {"name": name, "expression": original})
-        except EngineError as exc:
-            error = f"could not restore {name} to {original}: {getattr(exc, 'message', exc)}"
-    if error:
-        return error
-    errors = list((out or {}).get("errors") or []) + list((back or {}).get("errors") or [])
-    if errors:
-        return f"rebuilding after changing {name}: {errors}"
-    return None if moved else f"changing {name} did not change the geometry"
+            engine.execute("parameters.change", {"name": name, "expression": _nudged(parameter)})
+        except CommandRefused as exc:
+            out.failed[name] = exc.message
+            continue
+        broken = [said for i, said in engine.timeline_errors().items() if i not in already]
+        if broken:
+            out.failed[name] = "; ".join(f"{feature}: {error}" for feature, error in broken)
+        elif _changed(before, _geometry(engine)):
+            out.moved.append(name)
+        else:
+            out.still.append(name)
+        engine.undo()  # not by depth: the stack stops counting at 200 steps
+        if set(engine.timeline_errors()) != already or _changed(before, _geometry(engine)):
+            raise EngineError(f"the design did not come back after changing {name}")
+    return out

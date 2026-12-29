@@ -229,9 +229,10 @@ def add_parameters(ctx: Context) -> list[str]:
                 if p.name in inlined:
                     created = _evaluated(ctx, expression)
                 else:
-                    created = ctx.engine.execute(
-                        "parameters.add", {"name": names[p.name], "expression": expression}
-                    )
+                    wanted = {"name": names[p.name], "expression": expression}
+                    if not p.unit and p.value_mm is None:
+                        wanted["unit"] = ""  # a count: left out, the engine takes a bare number for a length
+                    created = ctx.engine.execute("parameters.add", wanted)
             except CommandRefused as exc:
                 errors[p.name] = exc.message
                 continue
@@ -252,27 +253,6 @@ def add_parameters(ctx: Context) -> list[str]:
         if not progressed:
             break
     return warnings + [f"parameter {name} not created: {msg}" for name, msg in errors.items()]
-
-
-def driver(ctx: Context, fusion_name: str) -> str | None:
-    """The Fusion name of the parameter in the design that drives this one exactly, or None.
-
-    Itself, if it was created. An alias (`d125 = LatchFrameThickness`, `d2 = d1`) has no parameter
-    of its own, so it is the name it restates, followed through a chain of aliases. A formula has
-    none: nudging one of its names need not move it (`max(A, B)` with B the larger, a name at 0 mm,
-    terms that cancel), so a check that relies on the nudge moving the geometry must look elsewhere.
-    """
-    seen: set[str] = set()
-    name = fusion_name
-    while name in ctx.param_names and name not in seen:
-        seen.add(name)
-        if name not in ctx.param_inlined:
-            return name
-        expression = next((p.expression for p in ctx.design.parameters if p.name == name), None)
-        name = (expression or "").strip()
-        if not _IDENTIFIER.match(name):
-            return None
-    return None
 
 
 def named_length(ctx: Context, name: str | None, number: float, unit: str = "mm") -> str | None:

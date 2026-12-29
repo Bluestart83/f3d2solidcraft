@@ -8,10 +8,10 @@ from f3d2solidcraft.engine import Engine
 from f3d2solidcraft.fallback import apply_fallback, original_step, same_body
 from f3d2solidcraft.replay import replay
 from f3d2solidcraft.verify import (
+    Exercise,
     Verification,
-    check_rebuild,
     compare,
-    driving_parameter,
+    exercise_parameters,
     original_bodies,
 )
 
@@ -59,17 +59,13 @@ def test_converted_sample_matches_the_original(design, tools, sample_f3d, tmp_pa
         eng.new_design()
         result, ctx = replay(design, eng)
         apply_fallback(ctx, result, step)
-        rebuild = check_rebuild(ctx, result)
-        parameter = driving_parameter(ctx, result)
+        exercise = exercise_parameters(eng)
         converted = eng.measure()["bodies"]
         original = original_bodies(eng, step)
     verification = compare(original, converted)
-    verification.rebuild_parameter = parameter
-    # The one finished body is imported under cadmpeg 0.7, as every body was under 0.6.7, so there
-    # is nothing native to nudge (0.6.8 left two, and `fusion_d11` was moved and restored).
-    # Lot 3: it is the replay's own, and `fusion_d5` is moved and restored without error.
-    assert rebuild is None
-    assert verification.rebuild_parameter == "fusion_d5"
+    verification.record_exercise(exercise)
+    # The one finished body is the replay's own since lot 3, and `fusion_d5` drives it.
+    assert "fusion_d5" in exercise.moved
     assert len(result.imported_bodies) == 0
     assert len(verification.matched) == 1
     assert verification.missing == []
@@ -82,7 +78,7 @@ def _parameter_value(eng, name):
     return next(p["value"] for p in eng.execute("parameters.list", {})["parameters"] if p["name"] == name)
 
 
-def test_rebuild_check_moves_a_native_body_and_restores_the_parameter(design, tools):
+def test_the_exercise_moves_a_native_body_and_restores_the_parameter(design, tools):
     """`Sketch 3` + `Extrude 3`, with no oracle and nothing measured.
 
     It used to be the sample's first sketch and extrude. cadmpeg 0.6.8 types that extrude as a
@@ -101,12 +97,11 @@ def test_rebuild_check_moves_a_native_body_and_restores_the_parameter(design, to
     two = dataclasses.replace(design, features=[by_ordinal[4], by_ordinal[5]])
     with Engine(tools.solidcraft_cli) as eng:
         eng.new_design()
-        result, ctx = replay(two, eng)
+        result, _ctx = replay(two, eng)
         assert [r.status for r in result.features] == ["exact", "exact"]
         before = _parameter_value(eng, "fusion_d11")
         volume = eng.measure()["total"]["volume_mm3"]
-        assert driving_parameter(ctx, result) == "fusion_d11"
-        assert check_rebuild(ctx, result) is None
+        assert "fusion_d11" in exercise_parameters(eng).moved
         assert _parameter_value(eng, "fusion_d11") == before
         assert eng.measure()["total"]["volume_mm3"] == volume
 
@@ -265,3 +260,58 @@ def test_a_mesh_body_is_left_out_of_the_comparison_and_named():
     verification = compare([solid], [solid, mesh])
     assert verification.extra == [] and verification.meshes == ["Mesh1"]
     assert verification.ok
+
+
+def test_a_parameter_nothing_follows_is_not_counted_as_moving_the_design(tools):
+    """The box follows `H`; `Loose` is in the list too, and changing it can do nothing."""
+    with Engine(tools.solidcraft_cli) as eng:
+        eng.new_design()
+        eng.execute("parameters.add", {"name": "H", "expression": "10 mm"})
+        eng.execute("parameters.add", {"name": "Loose", "expression": "3 mm"})
+        eng.execute("solid.box", {"length": 20, "width": 30, "height": "H"})
+        before = eng.measure()["total"]["volume_mm3"]
+        exercise = exercise_parameters(eng)
+        assert "H" in exercise.moved
+        assert exercise.idle == ["Loose"]
+        assert not exercise.failed
+        assert eng.measure()["total"]["volume_mm3"] == before
+
+
+def test_a_parameter_whose_change_breaks_a_feature_is_named(tools):
+    """A fillet that only just fits: a longer radius parameter is refused or fails, and it is named."""
+    with Engine(tools.solidcraft_cli) as eng:
+        eng.new_design()
+        eng.execute("parameters.add", {"name": "R", "expression": "4.99 mm"})
+        eng.execute("solid.box", {"length": 10, "width": 10, "height": 10})
+        edges = [[0, 0, 5], [10, 0, 5], [10, 10, 5], [0, 10, 5]]
+        eng.execute("solid.fillet", {"edges": edges, "radius": "R"})
+        before = eng.measure()["total"]["volume_mm3"]
+        exercise = exercise_parameters(eng)
+        assert "R" in exercise.failed
+        assert eng.measure()["total"]["volume_mm3"] == pytest.approx(before)
+    verification = Verification()
+    verification.record_exercise(exercise)
+    assert verification.ok, "its shape is not in question"
+    assert "1 break it" in str(exercise)
+    assert verification.rebuild_error.startswith("changing ") and "R" in verification.rebuild_error
+
+
+def test_a_design_that_was_not_exercised_never_reads_as_parametric():
+    assert "nothing says this design is parametric" in str(Exercise())
+    assert "nothing says this design is parametric" in str(Exercise(idle=["fusion_d1"]))
+    told = str(Exercise(moved=["a", "b"], still=["c"], idle=["d"], untried=["e"]))
+    assert told.startswith("not proven against Fusion: 2 of 3 parameters move the design")
+    assert "1 more are followed by nothing" in told and "1 not tried" in told
+
+
+def test_a_full_turn_is_nudged_down(tools):
+    """A revolve all the way round has no angle above it to try."""
+    with Engine(tools.solidcraft_cli) as eng:
+        eng.new_design()
+        eng.execute("parameters.add", {"name": "A", "expression": "360 deg"})
+        eng.execute("sketch.create", {"plane": "XZ", "name": "S"})
+        eng.execute("sketch.line", {"points": [[5, 0], [10, 0], [10, 4], [5, 4]], "closed": True})
+        eng.execute("sketch.finish", {})
+        eng.execute("solid.revolve", {"sketch": "S", "axis": "Z", "angle": "A", "operation": "new"})
+        exercise = exercise_parameters(eng)
+    assert "A" in exercise.moved and not exercise.failed
