@@ -115,12 +115,17 @@ def _plane_along(ctx: Context, feature: Feature, plane) -> float:
     """
     ex = feature.extrude
     frame = ctx.design.sketches[ex.sketch].frame if ex.sketch in ctx.design.sketches else None
-    if frame is None:
+    if frame is not None:
+        start, out = frame.origin, frame.normal
+    elif ex.face_points:
+        # A profile that is a face of a body: its plane, out of the body, stands for the sketch's.
+        start, out = ex.face_points[0], ex.face_normals[0]
+    else:
         raise Unsupported("extrude termination to_face: the file resolves no plane for its sketch")
-    normal, face_normal = (tuple(c / math.hypot(*v) for c in v) for v in (frame.normal, plane[1]))
+    normal, face_normal = (tuple(c / math.hypot(*v) for c in v) for v in (out, plane[1]))
     if abs(abs(sum(a * b for a, b in zip(normal, face_normal))) - 1.0) > TO_FACE_DUST:
         raise Unsupported("extrude termination to_face: the face it stops at is not parallel to its sketch")
-    along = sum((plane[0][i] - frame.origin[i]) * normal[i] for i in range(3))
+    along = sum((plane[0][i] - start[i]) * normal[i] for i in range(3))
     return -along if ex.reversed else along
 
 

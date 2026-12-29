@@ -162,6 +162,53 @@ def test_profiles_of_two_sketches_are_one_body(tools, tmp_path):
     assert names[-2:] == ["Extrude1", "Extrude1 (2)"]
 
 
+def test_a_face_and_a_region_beside_it_are_one_new_body(tools, tmp_path):
+    """The face of a body and a region of the sketch on it, 4 mm up from both, in one new body."""
+    sketch = _sketch("a", *_square("a", 10, 0, 10), z=5.0)
+    face = {"kind": "face", "point": [5.0, 5.0, 5.0], "body": "Corps1"}
+    face["surface"] = {"kind": "plane", "origin": [0.0, 0.0, 5.0], "normal": [0.0, 0.0, 1.0]}
+    record = {"profiles": [face, _region(0, 10, 0, 10)], "sides": [_distance(4.0)]}
+    sidecar = _sidecar(record, planes=[_plane(0, "Esquisse1", z=5.0)])
+    ours = _extrude(profile_kind="native", sketch=None, length_mm=4.0)
+    design = definitions.overlay(_design(ours, [sketch]), sidecar)
+    with Engine(tools.solidcraft_cli, [tmp_path]) as eng:
+        eng.new_design()
+        # Two bodies share the face: the file names one of them.
+        for _ in range(2):
+            eng.execute("solid.box", {"length": 10, "width": 10, "height": 5, "corner": [0, 0, 0]})
+        named, _other = eng.body_names()
+        ctx = _context(eng, design)
+        ctx.body_names["base"] = named
+        map_extrude(design.features[-1], ctx)
+        made = next(b for b in eng.measure()["bodies"] if b["name"] == ctx.body_names["b"])
+    assert made["volume_mm3"] == pytest.approx(20 * 10 * 4)
+    assert (made["bbox"]["min"][2], made["bbox"]["max"][2]) == pytest.approx((5.0, 9.0))
+
+
+def test_a_face_extruded_up_to_a_plane_stops_there(tools, tmp_path):
+    """A face as the profile has no sketch: the way it goes is out of its body."""
+    ours = _extrude(
+        profile_kind="historical_faces",
+        sketch=None,
+        op="join",
+        length_mm=None,
+        termination="to_face",
+        to_face_plane=((0.0, 0.0, 9.0), (0.0, 0.0, 1.0)),
+        face_points=((5.0, 5.0, 5.0),),
+        face_normals=((0.0, 0.0, 1.0),),
+        face_bodies=("b",),
+        target_bodies=("b",),
+    )
+    design = _design(ours)
+    with Engine(tools.solidcraft_cli, [tmp_path]) as eng:
+        eng.new_design()
+        eng.execute("solid.box", {"length": 10, "width": 10, "height": 5, "corner": [0, 0, 0]})
+        ctx = Context(eng, design, {}, {}, {}, {"b": eng.body_names()[0]}, {})
+        map_extrude(design.features[-1], ctx)
+        (body,) = eng.measure()["bodies"]
+    assert body["volume_mm3"] == pytest.approx(10 * 10 * 9)
+
+
 def test_an_extrude_the_file_does_not_resolve_at_all_is_built_from_fusions_own(tools, tmp_path):
     """No operation, no profile, no extent in the file: up to a vertex one way, 2 mm the other."""
     vertex = {"type": "BRepVertex", "point": [0.0, 0.0, 7.0], "point_in_sketch": [0.0, 0.0, 7.0]}

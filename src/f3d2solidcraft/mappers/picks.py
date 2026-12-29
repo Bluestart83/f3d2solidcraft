@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from f3d2solidcraft.geometry import point_in_polygon, polygon_area, polygon_centroid
 from f3d2solidcraft.mappers import Context, Unsupported
 from f3d2solidcraft.mappers.extrude import engine_profiles
+from f3d2solidcraft.mappers.faces import _same_surface
 from f3d2solidcraft.model import FusionPick, Vec3
 
 # How far apart Fusion's area of a region and the engine's may be, as a share of it and in mm2: the
@@ -113,7 +114,8 @@ def selections(ctx: Context, picks: tuple[FusionPick, ...]) -> list[Selection]:
             holder = next((holder_of(ctx, p.sketch) for p in picks if p.sketch is not None), None)
             placement = world_transform(ctx, holder or "")
             points = [_placed(placement, p.point) for p in members]
-            out.append(Selection({"faces": points}, f"{len(points)} face(s)", normal=members[0].normal))
+            params = {"faces": points, "face_body": _face_body(ctx, members[0], placement)}
+            out.append(Selection(params, f"{len(points)} face(s)", normal=members[0].normal))
             continue
         name = ctx.sketch_names.get(sid)
         if name is None:
@@ -126,6 +128,24 @@ def selections(ctx: Context, picks: tuple[FusionPick, ...]) -> list[Selection]:
             said = f"{len(members)} region(s) of '{name}'"
         out.append(Selection({"sketch": name, "profiles": profiles}, said, sketch=sid))
     return out
+
+
+def _face_body(ctx: Context, pick: FusionPick, placement) -> str:
+    """The one body the file names that has a face in the plane of the face picked, facing its way.
+
+    The engine refuses a point on faces of two bodies, and a mesh kept beside the body it was drawn
+    from has the same faces.
+    """
+    wanted = {"kind": "plane", "origin": pick.point, "normal": pick.normal}
+    live = set(ctx.engine.body_names())
+    holding = []
+    for name in dict.fromkeys(n for n in ctx.body_names.values() if n in live):
+        faces = ctx.engine.query("model.faces", {"body": name}).get("faces") or []
+        if any(_same_surface(wanted, f, placement) for f in faces):
+            holding.append(name)
+    if len(holding) != 1:
+        raise Unsupported(f"{len(holding)} bodies have a face in the plane of the face it takes")
+    return holding[0]
 
 
 def _placed(placement, point) -> list[float]:
