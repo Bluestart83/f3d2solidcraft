@@ -173,3 +173,10 @@ def test_a_body_that_comes_apart_is_the_same_matter_in_one_piece_or_two():
     )
     shorter = [parametric.truth(_box(23.0))]
     assert parametric.judge((start, halves), (start, shorter), [(0, 0)])[0] == parametric.DIFFERENT
+
+
+def test_the_same_shape_split_into_other_faces_is_told_apart():
+    start = [parametric.truth(_box(10.0))]
+    after, split = [parametric.truth(_box(10.5))], [parametric.truth(_box(10.5, faces=8))]
+    result, detail = parametric.judge((start, after), (start, split), [(0, 0)])
+    assert result == parametric.SAME_SPLIT and "faces +2 for +0" in detail

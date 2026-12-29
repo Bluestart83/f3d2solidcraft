@@ -19,6 +19,9 @@ from f3d2solidcraft.mappers.params import solidcraft_name
 
 # What each change turned out to be, the strings of the report.
 SAME = "same"
+# The volume, the box and the centre of mass answer alike and the shape is split into other faces, as
+# two kernels can split one shape: told apart, because nothing here measures the surfaces themselves.
+SAME_SPLIT = "same_with_other_faces"
 DIFFERENT = "different"
 NO_EFFECT = "no_effect_in_solidcraft"
 BUILD_ERROR = "rebuild_error"
@@ -103,7 +106,7 @@ class ParameterCheck:
     def proven(self) -> bool:
         """Every parameter that moves the Fusion design moves this one the same way."""
         wrong = {DIFFERENT, NO_EFFECT, BUILD_ERROR, ABSENT}
-        counted = [o for o in self.outcomes if o.result == SAME]
+        counted = [o for o in self.outcomes if o.result in (SAME, SAME_SPLIT)]
         return bool(counted) and not self.unmatched and not any(o.result in wrong for o in self.outcomes)
 
 
@@ -326,6 +329,8 @@ def judge(
         said += [f"{c0[j]['name']}: {phrase}" for phrase in _apart(there, here, volume)]
     if not said:
         return (SAME if moved_there and moved_here else INERT if not moved_there else NO_EFFECT), ""
+    if moved_here and all(": faces " in phrase for phrase in said):
+        return SAME_SPLIT, "; ".join(said[:4])
     return (DIFFERENT if moved_here else NO_EFFECT), "; ".join(said[:4])
 
 

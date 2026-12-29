@@ -25,7 +25,13 @@ from f3d2solidcraft.engine import Engine
 from f3d2solidcraft.tools import locate_solidcraft
 
 _SUFFIX = ".parameters.json"
-_FINE = {parametric.SAME, parametric.INERT, parametric.NOT_CHANGED, parametric.FAILS_IN_BOTH}
+_FINE = {
+    parametric.SAME,
+    parametric.SAME_SPLIT,
+    parametric.INERT,
+    parametric.NOT_CHANGED,
+    parametric.FAILS_IN_BOTH,
+}
 
 
 def reference_for(design: Path, folder: Path) -> dict | None:
