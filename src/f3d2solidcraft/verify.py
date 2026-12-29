@@ -11,12 +11,23 @@ from f3d2solidcraft.mappers import Context
 from f3d2solidcraft.mappers.params import driver
 from f3d2solidcraft.replay import ReplayResult
 
+# How far apart the surfaces of two bodies may lie, sampled both ways, and still be one shape whose
+# faces are only split differently: the box tolerance bodies are paired with (`fallback.same_body`).
+SHAPE_TOLERANCE = 0.01
+
 
 @dataclass
 class BodyMatch:
     original: str
     converted: str
     faces_equal: bool
+    #: Where the face counts differ, the largest distance measured between the two surfaces, in mm
+    #: (`measure_shapes`); None where it was not measured.
+    deviation_mm: float | None = None
+
+    @property
+    def same_shape(self) -> bool:
+        return self.faces_equal or (self.deviation_mm is not None and self.deviation_mm <= SHAPE_TOLERANCE)
 
 
 @dataclass
@@ -58,7 +69,7 @@ class Verification:
             and not self.missing
             and not self.extra
             and not self.placements_lost
-            and all(m.faces_equal for m in self.matched)
+            and all(m.same_shape for m in self.matched)
             and self.rebuild_error is None
             and not self.reopen_errors
         )
@@ -108,6 +119,59 @@ def check_reopened(engine: Engine, saved: Path, converted: list[dict]) -> list[s
             said.append(f"the body {body['name']!r} is not the one that was saved")
         else:
             after.remove(match)
+    return said
+
+
+def measure_shapes(engine: Engine, step: Path, original: list[dict], converted: list[dict]) -> dict:
+    """The distance between the surfaces of each matched pair whose face counts differ, by the pair's names.
+
+    Two kernels can split one shape into faces differently: a corner blend is one face in Fusion and
+    two in SolidCraft. The volume, box and centre of mass do not prove the shape, so it is measured:
+    `inspect.compare` samples each surface against the other, and the larger maximum is kept. It works
+    on the design open in the session, the original inserted beside it, so it comes after everything
+    that is saved. A pair it cannot measure is left out, and stays unequal.
+    """
+    unequal = [m for m in compare(original, converted).matched if not m.faces_equal]
+    if not unequal:
+        return {}
+    present = set(engine.body_names())
+    try:
+        engine.execute("file.insert_step", {"path": str(step), "name": "original", "link": False})
+    except CommandRefused:
+        return {}
+    by_name = {b["name"]: b for b in original}
+    inserted = engine.body_readings([n for n in engine.body_names() if n not in present])
+    out = {}
+    for pair in unequal:
+        same = [b["name"] for b in inserted if same_body(by_name[pair.original], b)]
+        if not same or pair.converted not in present:
+            continue
+        asked = {"a": pair.converted, "b": same[0], "tolerance": SHAPE_TOLERANCE, "measure_regions": False}
+        try:
+            deviation = engine.query("inspect.compare", asked)["deviation"]["max_mm"]
+        except CommandRefused:
+            continue
+        out[pair.original, pair.converted] = float(deviation)
+    return out
+
+
+def settle_by_shape(v: Verification, deviations: dict) -> list[str]:
+    """Keep what `measure_shapes` measured on each pair it is about, and say which it settles."""
+    said = []
+    for match in v.matched:
+        deviation = deviations.get((match.original, match.converted))
+        if match.faces_equal or deviation is None:
+            continue
+        match.deviation_mm = deviation
+        said.append(
+            f"{match.converted} has another number of faces than the original; their surfaces lie within "
+            f"{deviation:.4f} mm of each other, "
+            + (
+                f"so it is the same shape to the {SHAPE_TOLERANCE} mm asked"
+                if match.same_shape
+                else f"over the {SHAPE_TOLERANCE} mm asked"
+            )
+        )
     return said
 
 

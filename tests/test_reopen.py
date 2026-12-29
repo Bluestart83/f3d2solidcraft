@@ -5,7 +5,13 @@ import math
 import pytest
 
 from f3d2solidcraft.engine import CommandRefused, Engine, repick_lost
-from f3d2solidcraft.verify import Verification, check_reopened
+from f3d2solidcraft.verify import (
+    Verification,
+    check_reopened,
+    compare,
+    measure_shapes,
+    settle_by_shape,
+)
 
 LENGTH, WIDTH, HEIGHT, CORNER = 40.0, 30.0, 10.0, 3.0
 
@@ -132,3 +138,44 @@ def test_what_the_reopened_file_shows_otherwise_is_said(tmp_path):
 def test_a_design_that_reopens_otherwise_is_not_verified():
     assert Verification().ok
     assert not Verification(reopen_errors=["Edge fails: lost its edge"]).ok
+
+
+class _Compared:
+    """The converted design with the original inserted beside it, and one distance for every pair."""
+
+    def __init__(self, inserted, deviation):
+        self.inserted, self.deviation, self.names, self.asked = inserted, deviation, ["Body1"], []
+
+    def body_names(self):
+        return list(self.names)
+
+    def execute(self, command, params):
+        assert command == "file.insert_step"
+        self.names += [b["name"] for b in self.inserted]
+
+    def body_readings(self, names):
+        return [b for b in self.inserted if b["name"] in names]
+
+    def query(self, command, params):
+        assert command == "inspect.compare"
+        self.asked.append((params["a"], params["b"]))
+        return {"deviation": {"max_mm": self.deviation}}
+
+
+@pytest.mark.parametrize(("deviation", "ok"), [(0.002, True), (0.02, False)])
+def test_faces_split_otherwise_are_settled_by_the_distance_between_the_surfaces(tmp_path, deviation, ok):
+    original, split = _reading("original"), {**_reading("Body1"), "faces": 7}
+    engine = _Compared([{**_reading("original (2)"), "volume_mm3": 1.0}, _reading("original (3)")], deviation)
+    v = compare([original], [split])
+    assert not v.ok
+    measured = measure_shapes(engine, tmp_path, [original], [split])
+    assert engine.asked == [("Body1", "original (3)")] and measured == {("original", "Body1"): deviation}
+    (said,) = settle_by_shape(v, measured)
+    assert v.ok is ok and v.matched[0].deviation_mm == deviation and not v.matched[0].faces_equal
+    assert ("same shape" in said) is ok
+
+
+def test_nothing_is_inserted_when_every_pair_has_the_same_faces(tmp_path):
+    engine = _Compared([], 0.0)
+    assert measure_shapes(engine, tmp_path, [_reading("original")], [_reading("Body1")]) == {}
+    assert engine.names == ["Body1"]
