@@ -190,3 +190,40 @@ A design counts here only when it is parametric end to end: no fallback and no f
 - Upstream public test files are fetched into a folder outside the repo, used read-only.
 - Docker image kept: `f3d2solidcraft-bench:sc0.75.0` (1.36 GB). Conversion outputs in a scratch folder.
 - Nothing pushed or merged.
+
+## Lot 6: definitions read from Fusion (SolidCraft 0.77.0, cadmpeg main)
+
+- `scripts/fusion_definitions.py` asks the running Fusion app for what cadmpeg leaves opaque (extrudes,
+  revolves, lofts, sweeps, patterns, sketch texts, each body's own measure) and writes a sidecar JSON.
+  **Not yet run inside Fusion**: the app was held by a dialog only its owner can answer. Its host side
+  is tested, the part that runs in Fusion is not.
+- `convert --definitions FILE|FOLDER` (and `bench --definitions`) lays the sidecar over the file. It
+  fills only what cadmpeg left unread, after checking the sketch's plane, the operation and the sizes
+  both state; a mismatch leaves the feature as it was and is said. Each part taken is named on the
+  feature's row. Without the option nothing changes.
+- A profile over several sketches, texts or faces is one extrude per kind, of the same extent. A sketch
+  text stays live text, and the extrude takes it by its link, so it follows the words.
+- Patterns: a circular pattern spread on both sides of its seed was built one-sided and counted exact,
+  because the reader dropped the field and nothing compared the copies with the file. Every pattern and
+  mirror is now checked against the surfaces the file gains with it, and an unread spread is read off
+  them or refused.
+- Lofts: a section takes the regions the file picks, no longer its whole sketch; the corners of an
+  outline meet a circle where Fusion has them (inferred: the rule rests on one file).
+- Also: a region named after a line traced over another is found, two faces of one cylinder are told
+  apart, an extrude can stop at a face carried on past its edges.
+
+| Bench of the 36 designs, no sidecar | 0.77 baseline | tree at `ff4cedb` (with lot 5's `99e4fd7`) |
+|---|---|---|
+| features exact / inferred / fallback / failed | 324 / 12 / 211 / 3 | 332 / 12 / 204 / 2 |
+| bodies native / imported | 24 / 25 | 25 / 24 |
+| designs verified | 28 | 28 |
+
+No count regressed. Run times are not compared: the machine was loaded.
+
+With sidecars written by hand in place of Fusion's, on seven of the nine designs this lot is about: one is
+parametric from end to end and verified; one is native throughout but not verified (volume within 0.1 %,
+centre of mass 0.02 mm off, more faces); the others get past the definition or stop on it, and meet a
+next blocker. This says what the converter does with a right definition, not that the nine are done.
+
+Open: the export itself; two SolidCraft refusals met on the way (a cylindrical face moved past the edge
+of the face beside it, and a font kept in the old Macintosh suitcase format).

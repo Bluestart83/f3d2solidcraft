@@ -14,6 +14,13 @@
   facts IR 10 did not, and the reader keeps them: an extrude's profile regions with the curves that bound
   them, the edges of a fillet or a chamfer with a point on each, user parameters. Feature names are the ones
   Fusion stores (`Extrude1`).
+- `convert --definitions` completes the features the file leaves unread (an extrude's profile, the face it
+  stops at, a revolve, a sketch text's place) from what Fusion itself states of them, written beside the
+  design by `scripts/fusion_definitions.py`. It never replaces what the file states, and the report names
+  each part taken.
+- A circular pattern spread on both sides of its seed is built that way, where it came out on one side and
+  was reported exact. Every pattern and mirror is now checked against where the file has its copies.
+- A loft section takes the regions the file picks in its sketch, not the whole sketch.
 
 ## 0.4.2
 
