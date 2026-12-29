@@ -43,6 +43,15 @@ def reference_for(design: Path, folder: Path) -> dict | None:
     return None
 
 
+def placed_by(design: Path) -> dict[str, list[str]] | None:
+    """The dimensions each parameter drives, from the conversion's report where it lies beside the design."""
+    report = design.with_name(f"{design.stem}.report.json")
+    if not report.is_file():
+        return None
+    sketches = json.loads(report.read_text(encoding="utf-8"))["dimensions"]["sketches"]
+    return {name: ids for row in sketches for name, ids in (row.get("placed") or {}).items()}
+
+
 def summary(check: parametric.ParameterCheck, seconds: float) -> dict:
     return {
         "design": check.design,
@@ -77,7 +86,7 @@ def main() -> int:
             copy = Path(folder).resolve() / design.name
             copy.write_bytes(design.read_bytes())
             with Engine(locate_solidcraft(), [copy.parent]) as engine:
-                check = parametric.check_parameters(engine, copy, reference)
+                check = parametric.check_parameters(engine, copy, reference, placed_by(design))
         row = summary(check, time.monotonic() - started)
         rows.append(row)
         code = max(code, 0 if check.proven else 1)

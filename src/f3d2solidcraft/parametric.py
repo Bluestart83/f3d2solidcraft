@@ -85,6 +85,8 @@ class Counterpart:
     negated: bool = False
     #: Where its formula is one term of a longer expression, that term as it is written there.
     term: str = ""
+    #: The other places of one parameter that is written in several (an offset, once per curve).
+    also: tuple[str, ...] = ()
 
 
 @dataclass
@@ -143,8 +145,13 @@ def driving_names(listed: list[dict]) -> set[str]:
     return drives
 
 
-def counterparts(parameters: list[dict], listed: list[dict]) -> dict[str, Counterpart]:
+def counterparts(
+    parameters: list[dict], listed: list[dict], placed: dict[str, list[str]] | None = None
+) -> dict[str, Counterpart]:
     """Each Fusion parameter's counterpart in what `parameters.list` gives of the converted design.
+
+    `placed` is what the conversion's report says of the sketches: the engine's dimensions each parameter
+    drives. Without it, dimensions of one formula are told apart by their order alone.
 
     A plain number is looked for under a label that can hold that role, at the value or its opposite, in
     the feature of the same name where there is one, and is taken only where a single one fits.
@@ -200,6 +207,12 @@ def counterparts(parameters: list[dict], listed: list[dict]) -> dict[str, Counte
         name = names[row["name"]]
         if name in user and name in drives:
             out[row["name"]] = Counterpart(AS_PARAMETER, name)
+            continue
+        if name not in user and (known := (placed or {}).get(row["name"])):
+            now = next((p.get("value") for p in inputs if p["name"] == known[0]), None)
+            negated = bool(now) and (row.get("value") or 0.0) * now < 0
+            out[row["name"]] = Counterpart(AS_FORMULA, known[0], negated, also=tuple(known[1:]))
+            taken |= set(known)
             continue
         if name not in user and word.search(row.get("expression") or ""):
             wanted = _plain(written(row["expression"]))
@@ -383,10 +396,10 @@ def _expression(value: float, unit: str) -> str:
     return f"{value!r} {shown}" if unit else repr(value)
 
 
-def _answer(engine: Engine, name: str, expression: str, healthy: set[int]) -> tuple[list[dict] | None, str]:
+def _answer(engine: Engine, changes: dict[str, str], healthy: set[int]) -> tuple[list[dict] | None, str]:
     """The bodies once a parameter is changed, or None and what the engine says when it does not build."""
     try:
-        engine.execute("parameters.change", {"name": name, "expression": expression})
+        engine.execute("parameters.change", {"changes": changes})
     except CommandRefused as exc:
         return None, exc.message[:300]
     failed = {i: said for i, said in engine.timeline_errors().items() if i in healthy}
@@ -465,7 +478,9 @@ def read_sketches(engine: Engine) -> list[dict]:
     return out
 
 
-def check_parameters(engine: Engine, saved: Path, reference: dict) -> ParameterCheck:
+def check_parameters(
+    engine: Engine, saved: Path, reference: dict, placed: dict[str, list[str]] | None = None
+) -> ParameterCheck:
     """Change every parameter of the reference in the saved design, one at a time from its start."""
     out = ParameterCheck(saved.stem)
     engine.open(saved)
@@ -475,7 +490,7 @@ def check_parameters(engine: Engine, saved: Path, reference: dict) -> ParameterC
     before = [truth(b) for b in reference["bodies"]]
     pairs, out.unmatched = pair(before, start)
     listed = engine.query("parameters.list", {"filter": "all"})["parameters"]
-    found = counterparts(reference["parameters"], listed)
+    found = counterparts(reference["parameters"], listed, placed)
     shown = {p["name"]: p["expression"] for p in listed}
     out.sketches = compare_sketches(reference, read_sketches(engine))
     free = {s["name"] for s in reference["sketches"] if s["fully_constrained"] is False}
@@ -503,7 +518,8 @@ def check_parameters(engine: Engine, saved: Path, reference: dict) -> ParameterC
             asked = _expression(value, row["unit"])
             if there.term:
                 asked = shown[there.name].replace(there.term, f"({asked})", 1)
-            rows, error = _answer(engine, there.name, asked, healthy)
+            places = (there.name, *there.also)
+            rows, error = _answer(engine, dict.fromkeys(places, asked), healthy)
             ours = None if rows is None else _solids(rows)
             said.result, said.detail = judge((before, after), (start, ours), pairs)
             said.detail = said.detail or error
@@ -514,10 +530,8 @@ def check_parameters(engine: Engine, saved: Path, reference: dict) -> ParameterC
                 said.result = MARKED
             elif said.result == DIFFERENT and row.get("owner") in free and (gap or 0.0) <= VOLUME_SHARE:
                 said.result = LOOSE
-            restored = engine.execute(
-                "parameters.change", {"name": there.name, "expression": shown[there.name]}
-            )
-            clean = not (restored or {}).get("errors") and ours is not None
+            engine.execute("parameters.change", {"changes": {name: shown[name] for name in places}})
+            clean = ours is not None and set(engine.timeline_errors()) == set(failing)
         except EngineError as exc:
             said.result, said.detail, clean = BUILD_ERROR, str(exc)[:300], False
             engine.close()  # a call without an answer leaves the session out of step

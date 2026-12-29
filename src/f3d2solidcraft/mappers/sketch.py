@@ -529,6 +529,8 @@ class DimensionTally:
     ambiguous: int = 0
     skipped: Counter = field(default_factory=Counter)
     pattern_parameters: int = 0
+    # The engine's own dimensions that each of Fusion's parameters drives: one, or one per curve of an offset.
+    placed: dict[str, list[str]] = field(default_factory=dict)
 
     @property
     def fusion(self) -> int:
@@ -922,6 +924,8 @@ def _apply(
             f"dimension {name} placed as a reference on {'/'.join(ids)}: the sketch already determines it ({by})"
         ]
     tally.applied += 1
+    if isinstance(out, dict) and out.get("param"):
+        tally.placed.setdefault(name, []).append(out["param"])
     return []
 
 
@@ -1609,6 +1613,7 @@ def dimension_report(ctx: Context) -> dict:
                     "reference": tally.reference,
                     "ambiguous": tally.ambiguous,
                     "skipped": dict(tally.skipped),
+                    "placed": tally.placed,
                 }
             )
     return {

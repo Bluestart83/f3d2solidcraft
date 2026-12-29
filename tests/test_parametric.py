@@ -219,3 +219,19 @@ def test_a_formula_that_is_one_term_of_a_longer_place_is_found_there():
     row = _parameter("d4", -3.0, expression="-Deep", role="AlongDistance", owner="Plane1")
     found = parametric.counterparts([_parameter("Deep", 3.0), row], listed)
     assert found["d4"] == parametric.Counterpart(parametric.AS_FORMULA, "d1", term="(-Deep)")
+
+
+def test_dimensions_of_one_formula_are_told_apart_by_what_the_conversion_says():
+    """Two dimensions restate `Wall`: by their order the second would be taken for the first."""
+    formula = {"source": "sketch", "expression": "Wall", "value": 2.0, "uses": ["Wall"]}
+    listed = [{"name": "Wall", "source": "user", "expression": "2 mm", "value": 2.0, "uses": []}]
+    listed += [{"name": name, **formula} for name in ("d7", "d8", "d9")]
+    rows = [
+        _parameter(name, 2.0, expression="Wall", owner="Sketch1", owner_type="Sketch")
+        for name in ("d1", "d2")
+    ]
+    found = parametric.counterparts(
+        [_parameter("Wall", 2.0), *rows], listed, {"d1": ["d9"], "d2": ["d7", "d8"]}
+    )
+    assert found["d1"] == parametric.Counterpart(parametric.AS_FORMULA, "d9")
+    assert found["d2"] == parametric.Counterpart(parametric.AS_FORMULA, "d7", also=("d8",))
