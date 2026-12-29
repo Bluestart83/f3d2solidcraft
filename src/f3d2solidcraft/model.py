@@ -116,6 +116,19 @@ class ModelParameter:
 
 
 @dataclass(frozen=True)
+class StandsOn:
+    """Where a plane stands on a body: a point of it, and the plane's normal, in component coordinates.
+
+    `whole` for a planar face, any vertex of which tells where it is; otherwise an edge a plane at an
+    angle turns about, told by the end the point is.
+    """
+
+    point: Vec3
+    normal: Vec3
+    whole: bool = True
+
+
+@dataclass(frozen=True)
 class Sketch:
     id: str
     frame: Frame | None
@@ -128,9 +141,12 @@ class Sketch:
     # The dimensions cadmpeg types, with what each one measures (`SketchDimension`).
     typed_dimensions: tuple[SketchDimension, ...] = ()
     # What the sketch's plane follows, as Fusion states it (`definitions`): the parameters whose sum, each
-    # with the signed length it has now, is how far along its normal the plane lies from a fixed one.
+    # with the signed length it has now, is how far along its normal the plane lies from a fixed one. One
+    # that is zero now has its sign on its name, `-d4` for one that runs against the normal.
     # Empty for a plane that follows nothing, or nothing that is read.
     lifted_by: tuple[tuple[str, float], ...] = ()
+    # The place on a body the last of those is counted from, where the plane does not end on a fixed one.
+    stands_on: StandsOn | None = None
     # Fusion hides a sketch once it has been used, which is nearly always: measured, 86 of the
     # corpus's 88 sketches are hidden. `True` when the file says nothing.
     visible: bool = True

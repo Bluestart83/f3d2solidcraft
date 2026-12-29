@@ -18,6 +18,7 @@ from f3d2solidcraft.geometry import (
 )
 from f3d2solidcraft.mappers import Context, Unsupported, definition, register
 from f3d2solidcraft.mappers.components import holder_of, placed_frame
+from f3d2solidcraft.mappers.following import followed
 from f3d2solidcraft.mappers.params import embedded, named_length, negated
 from f3d2solidcraft.model import Feature, Sketch, SketchEntity
 
@@ -952,8 +953,6 @@ def _dimensions(
 
 # How far a text's outline may be from Fusion's, as a share of its larger side, and be the same font.
 OUTLINE_SHARE = 5e-3
-# How small a share of a unit normal along an axis is none.
-PLANE_DUST = 1e-12
 
 
 def _draw_text(ctx: Context, e: SketchEntity) -> tuple[dict, list[str]]:
@@ -1034,34 +1033,6 @@ def _name(feature: Feature, ctx: Context) -> str:
     )
 
 
-def _followed(ctx: Context, sketch: Sketch, plane: dict, normal, warnings: list[str]) -> dict:
-    """The sketch's plane with an origin that follows the parameters its plane does.
-
-    `sketch.create` keeps an origin written over parameters and moves the sketch with them. Fixed in
-    space instead, a sketch drawn on a body's face is left behind when the body grows, and what it cuts
-    then opens on nothing. A parameter the design has not, or has at another value, stays the number
-    it is now.
-    """
-    terms = []
-    for name, now in sketch.lifted_by:
-        expression = named_length(ctx, name, now)
-        if expression is None:
-            expression = named_length(ctx, name, -now)
-            expression = negated(expression) if expression is not None else None
-        if expression is not None:
-            terms.append((name, embedded(expression), now))
-    if not terms:
-        return plane
-    total = sum(now for _, _, now in terms)
-    raised = " + ".join(expression for _, expression, _ in terms)
-    origin = [
-        o if abs(n) <= PLANE_DUST else f"{o - n * total:.12g} mm + {n:.12g} * ({raised})"
-        for o, n in zip(plane["origin"], normal)
-    ]
-    warnings.append(f"its plane follows {', '.join(name for name, _, _ in terms)}")
-    return {**plane, "origin": origin}
-
-
 def build_sketch(sketch: Sketch, name: str | None, ctx: Context) -> list[str]:
     """Draw one sketch record under `name`, register it, and return its warnings.
 
@@ -1115,7 +1086,7 @@ def build_sketch(sketch: Sketch, name: str | None, ctx: Context) -> list[str]:
     # coordinates and an explicit plane reaches the engine in the world's (spec section 102).
     holder = holder_of(ctx, sketch.id)
     frame = placed_frame(ctx, holder, sketch.frame) if holder is not None else sketch.frame
-    params = {"plane": _followed(ctx, sketch, plane_spec(frame), frame.normal, warnings)}
+    params = {"plane": followed(ctx, sketch, plane_spec(frame), frame.normal, warnings)}
     if name is not None:
         params["name"] = name
     # One round trip for the plane and every curve; the engine rolls it all back if one fails.

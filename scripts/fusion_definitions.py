@@ -249,6 +249,8 @@ def _reference(entity, extrudes: list) -> dict | None:
         out["index"] = _try(lambda: entity.timelineObject.index)
     elif out["type"] == "BRepFace":
         out["made_by"] = _made_by(entity, extrudes)
+    elif out["type"] == "Profile":
+        out["sketch"] = _sketch_ref(entity.parentSketch)
     return out
 
 
@@ -259,6 +261,9 @@ def _plane(plane, extrudes: list) -> dict:
     if out["kind"] == "ConstructionPlaneOffsetDefinition":
         out["offset"] = _length(definition, "offset")
         out["base"] = _reference(_try(lambda: definition.planarEntity), extrudes)
+    elif out["kind"] == "ConstructionPlaneAtAngleDefinition":
+        out["angle"] = _angle(definition, "angle")
+        out["linear"] = _entity(_try(lambda: definition.linearEntity))
     return out
 
 
@@ -451,8 +456,12 @@ def _definitions(design) -> dict:
                 continue
             if record["type"] == "ExtrudeFeature":
                 extrudes.append((item.index, entity))
+            on = None
+            if record["type"] == "Sketch":
+                # The face a sketch stands on is told only from before the sketch.
+                item.rollTo(True)
+                on = _reference(_try(lambda e=entity: e.referencePlane), extrudes)
             if record["type"] in ("Sketch", "ConstructionPlane"):
-                # What it stands on is a face only as the timeline had it then.
                 item.rollTo(False)
             if record["type"] == "ConstructionPlane":
                 planes.append({**record, **_plane(entity, extrudes)})
@@ -466,7 +475,7 @@ def _definitions(design) -> dict:
                         "x": _try(lambda e=entity: _unit(e.xDirection)),
                         "y": _try(lambda e=entity: _unit(e.yDirection)),
                         "curves": _try(lambda e=entity: e.sketchCurves.count),
-                        "on": _reference(_try(lambda e=entity: e.referencePlane), extrudes),
+                        "on": on,
                         "texts": texts,
                     }
                 )

@@ -25,9 +25,11 @@ from f3d2solidcraft.model import (
     Frame,
     Loft,
     LoftSection,
+    Parameter,
     RegionPick,
     Sketch,
     SketchEntity,
+    StandsOn,
 )
 
 FRAME = Frame((0.0, 0.0, 0.0), (0.0, 0.0, 1.0), (1.0, 0.0, 0.0))
@@ -352,6 +354,53 @@ def test_a_text_stays_live_where_and_as_tall_as_fusion_draws_it(tools, tmp_path)
     assert taken == {"type": "text_regions", "links": [link["id"]]}
 
 
+def _parametric(eng, tmp, ours, parameters, base=None):
+    """An extrude of a 10 mm square at z = 20 with these parameters of its own, and how to read it."""
+    sketch = _sketch("a", *_square("a", 0, 0, 10), z=20.0)
+    design = _design(ours, [sketch])
+    kept = [Parameter(n, x, role, unit, None) for n, role, x, unit, _ in parameters]
+    owned = tuple(p.name for p in kept)
+    feature = dataclasses.replace(design.features[-1], parameters=owned)
+    design = dataclasses.replace(design, parameters=kept, features=[design.features[0], feature])
+    ctx = Context(eng, design, {}, {}, {}, dict(base or {}), {})
+    for name, _, expression, unit, value in parameters:
+        eng.execute("parameters.add", {"name": name, "expression": expression, "unit": unit})
+        ctx.param_names[name], ctx.param_values[name] = name, (value, unit)
+    build_sketch(sketch, "Sketch1", ctx)
+    map_extrude(feature, ctx)
+    name = ctx.body_names["b"]
+    return lambda: next(b["bbox"] for b in eng.measure()["bodies"] if b["name"] == name)
+
+
+def test_a_taper_at_zero_is_the_parameter_fusion_keeps_for_it(tools, tmp_path):
+    ours = _extrude(profile_kind="sketch", distance_param="deep")
+    parameters = [("deep", "AlongDistance", "5 mm", "mm", 5.0), ("slope", "TaperAngle", "0 deg", "deg", 0.0)]
+    with Engine(tools.solidcraft_cli, [tmp_path]) as eng:
+        eng.new_design()
+        box = _parametric(eng, tmp_path, ours, parameters)
+        assert box()["max"][0] == pytest.approx(10.0)
+        eng.execute("parameters.change", {"name": "slope", "expression": "45 deg"})
+        assert box()["max"][0] == pytest.approx(15.0)
+
+
+def test_an_extrude_up_to_a_face_follows_the_face_and_the_offset_past_it(tools, tmp_path):
+    """Written as the distance it is today, it stayed there when the face it stops at moved."""
+    plane = ((0.0, 0.0, 5.0), (0.0, 0.0, 1.0))
+    ours = _extrude(termination="to_face", length_mm=None, to_face_plane=plane, reversed=True)
+    parameters = [("past", "Side1Offset", "0 mm", "mm", 0.0), ("slope", "TaperAngle", "0 deg", "deg", 0.0)]
+    with Engine(tools.solidcraft_cli, [tmp_path]) as eng:
+        eng.new_design()
+        eng.execute("parameters.add", {"name": "h", "expression": "5 mm", "unit": "mm"})
+        # Beside the profile, not under it: the face's plane is what it stops at.
+        eng.execute("solid.box", {"length": 10, "width": 10, "height": "h", "corner": [30, 0, 0]})
+        box = _parametric(eng, tmp_path, ours, parameters, {"base": eng.body_names()[0]})
+        assert box()["min"][2] == pytest.approx(5.0)
+        eng.execute("parameters.change", {"name": "h", "expression": "8 mm"})
+        assert box()["min"][2] == pytest.approx(8.0)
+        eng.execute("parameters.change", {"name": "past", "expression": "1 mm"})
+        assert box()["min"][2] == pytest.approx(7.0)
+
+
 def _standing(on, planes=()) -> tuple[Design, dict]:
     """A square extruded 5 mm by `d1`, and a sketch at z = 7 that stands on what `on` says."""
     sketches = [_sketch("a", *_square("a", 0, 0, 10)), _sketch("d", *_square("d", 2, 2, 3), z=7.0)]
@@ -390,18 +439,74 @@ def test_a_sketch_stands_on_an_offset_plane_and_the_extrude_under_it():
     assert laid.sketches["a"].lifted_by == ()
 
 
+def test_a_sketch_on_a_region_of_another_follows_that_sketch():
+    region = {"type": "Profile", "sketch": {"index": 0}}
+    design, data = _standing({**_level(5.0), "type": "BRepFace", "made_by": {"index": 1, "cap": "end"}})
+    data["sketches"][1]["origin"] = [0.0, 0.0, 5.0]
+    design.sketches["d"] = _sketch("d", *_square("d", 2, 2, 3), z=5.0)
+    assert definitions.overlay(design, data).sketches["d"].lifted_by == (("d1", 5.0),)
+    third = _sketch("e", *_square("e", 1, 1, 2), z=5.0)
+    design.sketches["e"] = third
+    design.features.append(_feature(3, "Sketch3", "sketch", sketch="e"))
+    data["timeline"].append(_item(3, "Sketch3", "Sketch"))
+    data["sketches"].append({**_plane(3, "Sketch3", z=5.0), "on": {**region, "sketch": {"index": 2}}})
+    assert definitions.overlay(design, data).sketches["e"].lifted_by == (("d1", 5.0),)
+
+
 @pytest.mark.parametrize(
-    ("plane", "lifted"),
+    ("plane", "lifted", "ground"),
     [
-        # A face no extrude's cap is (a side face): what is above it still follows.
-        (_offset_plane(None), (("d2", 2.0),)),
+        # A face no extrude's cap is (a side face): the offset, then the face itself.
+        (_offset_plane(None), (("d2", 2.0),), StandsOn((1.0, 1.0, 5.0), (0.0, 0.0, 1.0))),
         # An offset that is not the distance between the two planes is not read as one.
-        ({**_offset_plane(None), "offset": {"parameter": "d2", "value": 3.0}}, ()),
+        ({**_offset_plane(None), "offset": {"parameter": "d2", "value": 3.0}}, (), None),
+        # A plane at an angle turns about an edge: where that edge is.
+        (
+            {"index": 9, "linear": {"type": "BRepEdge", "origin": [4.0, 4.0, 7.0]}},
+            (),
+            StandsOn((4.0, 4.0, 7.0), (0.0, 0.0, 1.0), whole=False),
+        ),
     ],
 )
-def test_a_step_that_is_not_read_ends_what_the_sketch_follows(plane, lifted):
+def test_a_plane_ends_on_the_body_it_stands_on(plane, lifted, ground):
     design, data = _standing(_level(7.0, index=9), [plane])
-    assert definitions.overlay(design, data).sketches["d"].lifted_by == lifted
+    sketch = definitions.overlay(design, data).sketches["d"]
+    assert (sketch.lifted_by, sketch.stands_on) == (lifted, ground)
+
+
+def test_an_offset_of_nothing_still_names_its_parameter_and_its_way():
+    plane = _offset_plane({"index": 1, "cap": "end"})
+    plane |= {"offset": {"parameter": "d2", "value": 0.0}, "surface": {"normal": [0.0, 0.0, -1.0]}}
+    design, data = _standing(_level(5.0, index=9), [plane])
+    design.sketches["d"] = _sketch("d", *_square("d", 2, 2, 3), z=5.0)
+    data["sketches"][1]["origin"] = [0.0, 0.0, 5.0]
+    assert definitions.overlay(design, data).sketches["d"].lifted_by == (("-d2", 0.0), ("d1", 5.0))
+
+
+@pytest.mark.parametrize("whole", [True, False])
+def test_a_sketch_on_a_side_face_moves_with_the_body(tools, tmp_path, whole):
+    """The face or the edge has no parameter of its own: where it is is measured on the body."""
+    frame = Frame((30.0, 0.0, 0.0), (1.0, 0.0, 0.0), (0.0, 1.0, 0.0))
+    ground = StandsOn((30.0, 0.0, 10.0), (1.0, 0.0, 0.0), whole)
+    sketch = dataclasses.replace(_sketch("d", *_square("d", 2, 2, 3)), frame=frame, stands_on=ground)
+    with Engine(tools.solidcraft_cli, [tmp_path]) as eng:
+        eng.new_design()
+        eng.execute("parameters.add", {"name": "w", "expression": "30 mm", "unit": "mm"})
+        eng.execute("solid.box", {"length": "w", "width": 20, "height": 10, "corner": [0, 0, 0]})
+        ctx = Context(eng, _design(sketches=[sketch]), {}, {}, {}, {"b": eng.body_names()[0]}, {})
+        build_sketch(sketch, "S", ctx)
+        build_sketch(dataclasses.replace(sketch, id="again"), "T", ctx)
+
+        def places():
+            return [
+                eng.query("sketch.inspect", {"sketch": s})["world_plane"]["origin"][0] for s in ("S", "T")
+            ]
+
+        assert places() == pytest.approx([30.0, 30.0])
+        eng.execute("parameters.change", {"name": "w", "expression": "25 mm"})
+        assert places() == pytest.approx([25.0, 25.0])
+    # Two sketches on one face are placed by one measure.
+    assert len(ctx.levels) == 1
 
 
 def test_a_sketch_moves_with_the_parameters_its_plane_follows(tools, tmp_path):

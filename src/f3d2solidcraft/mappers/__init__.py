@@ -95,6 +95,8 @@ class Context:
     # it: a pattern of features names what it repeats by those entries' names, which the engine
     # chooses for a feature built without one (a fillet is `Fillet1`, whatever Fusion called it).
     timeline_of: dict[int, tuple[int, ...]] = field(default_factory=dict)
+    # The parameters that measure where a face or an edge of a rebuilt body is (`following._level`).
+    levels: dict[tuple, str] = field(default_factory=dict)
 
 
 Mapper = Callable[[Feature, Context], list[str] | tuple[str, list[str]]]

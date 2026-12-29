@@ -17,7 +17,17 @@ import unicodedata
 from pathlib import Path
 
 from f3d2solidcraft.geometry import _cross
-from f3d2solidcraft.model import Design, Extrude, Feature, Frame, FusionPick, LoftSection, Revolve, Sketch
+from f3d2solidcraft.model import (
+    Design,
+    Extrude,
+    Feature,
+    Frame,
+    FusionPick,
+    LoftSection,
+    Revolve,
+    Sketch,
+    StandsOn,
+)
 
 FORMAT = "f3d2solidcraft.fusion-definitions"
 VERSION = 1
@@ -185,56 +195,91 @@ class _Overlay:
     # --- what the sketches stand on
 
     def stand(self, record: dict) -> None:
-        """Record which parameters move a sketch's plane: the offsets and the extrudes it stands on."""
+        """Record what moves a sketch's plane: the offsets and the extrudes it stands on, then the body."""
         sid = self.sketch_of.get(record["index"])
         if sid is None or self.sketches[sid].frame is None:
             return
         frame = self.sketches[sid].frame
-        lifts = self._lifts(frame.origin, frame.normal, record.get("on"), len(self.data["timeline"]))
-        if lifts:
-            self.sketches[sid] = dataclasses.replace(self.sketches[sid], lifted_by=tuple(lifts))
+        lifts, on = self._lifts(frame.origin, frame.normal, record.get("on"), len(self.data["timeline"]))
+        if lifts or on is not None:
+            self.sketches[sid] = dataclasses.replace(self.sketches[sid], lifted_by=tuple(lifts), stands_on=on)
 
-    def _lifts(self, point, normal, on: dict | None, steps: int) -> list[tuple[str, float]]:
-        """The parameters that carry a plane from a fixed one, down what it stands on.
+    def _lifts(
+        self, point, normal, on: dict | None, steps: int
+    ) -> tuple[list[tuple[str, float]], StandsOn | None]:
+        """The parameters that carry a plane down what it stands on, and the body they end on.
 
         Each step is checked: the plane must lie from the next one by the very length the parameter
-        has, one way or the other. A step this does not read (a side face, a plane at an angle, an
-        extrude up to an object) ends the walk, and the plane follows only what is above it.
+        has, one way or the other. The cap of an extrude is where its sketch and its distance put it;
+        any other face, or the edge a plane at an angle turns about, is a place on a body to measure.
         """
         if not on or steps <= 0:
-            return []
+            return [], None
+        if on.get("type") == "Profile":
+            # A region of another sketch: that sketch's plane.
+            sid = self.sketch_of.get((on.get("sketch") or {}).get("index"))
+            if sid is None or self.sketches[sid].frame is None:
+                return [], None
+            under = (self.sketches[sid].frame.origin, self.sketches[sid].frame.normal)
+            return self._down(point, normal, under, [], self.on.get(sid), steps)
         if on.get("type") == "ConstructionPlane":
-            plane = self.planes.get(on.get("index"))
-            if plane is None or not plane.get("base"):
-                return []
-            base = plane["base"]
+            plane = self.planes.get(on.get("index")) or {}
+            edge = plane.get("linear") or {}
+            if edge.get("type") == "BRepEdge" and edge.get("origin") and not edge.get("in_root"):
+                return [], StandsOn(tuple(edge["origin"]), tuple(normal), whole=False)
+            if not plane.get("base"):
+                return [], None
             amount = plane.get("offset") or {}
-            under = _place(base)
             step = [(amount.get("parameter"), amount.get("value"))]
-        elif on.get("type") == "BRepFace" and on.get("made_by"):
-            place = self.at.get(on["made_by"]["index"])
-            extrude = self.features[place].extrude if place is not None else None
-            sketch = self.sketches.get(extrude.sketch) if extrude is not None else None
-            if sketch is None or sketch.frame is None or extrude.origin_kind != "profile_plane":
-                return []
-            base = self.on.get(extrude.sketch)
-            under = (sketch.frame.origin, sketch.frame.normal)
+            if abs(amount.get("value") or 0.0) <= AGREEMENT:
+                # None today, but a parameter all the same: the plane's own normal says which way.
+                step = []
+            under = _place(plane["base"])
+            lifts, ground = self._down(point, normal, under, step, plane["base"], steps)
+            way = (plane.get("surface") or {}).get("normal")
+            if not step and way and amount.get("parameter") and (lifts or ground is not None):
+                name = amount["parameter"]
+                lifts = [(name if _dot(way, normal) > 0 else f"-{name}", 0.0), *lifts]
+            return lifts, ground
+        if on.get("type") != "BRepFace":
+            return [], None
+        cap = self._cap(on)
+        if cap is not None:
+            extrude, frame = cap
             step = [
                 (extrude.distance_param, extrude.length_mm),
                 (extrude.second_distance_param, extrude.second_length_mm),
             ]
-        else:
-            return []
+            under = (frame.origin, frame.normal)
+            found = self._down(point, normal, under, step, self.on.get(extrude.sketch), steps)
+            if found != ([], None):
+                return found
+        face = _place(on)
+        if face is None or abs(abs(_dot(face[1], normal)) - 1.0) > PARALLEL:
+            return [], None
+        return [], StandsOn(face[0], tuple(normal))
+
+    def _cap(self, face: dict) -> tuple[Extrude, Frame] | None:
+        """The extrude whose cap a face is and its sketch's frame, where both are read."""
+        place = self.at.get((face.get("made_by") or {}).get("index"))
+        extrude = self.features[place].extrude if place is not None else None
+        sketch = self.sketches.get(extrude.sketch) if extrude is not None else None
+        if sketch is None or sketch.frame is None or extrude.origin_kind != "profile_plane":
+            return None
+        return extrude, sketch.frame
+
+    def _down(self, point, normal, under, step, base: dict | None, steps: int):
+        """One step down, by the parameter whose length it is, and what is below it."""
         if under is None or abs(abs(_dot(under[1], normal)) - 1.0) > PARALLEL:
-            return []
+            return [], None
         height = _dot([a - b for a, b in zip(point, under[0])], normal)
-        below = self._lifts(under[0], normal, base, steps - 1)
+        below, on = self._lifts(under[0], normal, base, steps - 1)
         if abs(height) <= AGREEMENT:
-            return below
+            return below, on
         for name, value in step:
             if name and value is not None and abs(abs(value) - abs(height)) <= AGREEMENT:
-                return [(name, height), *below]
-        return []
+                return [(name, height), *below], on
+        return [], None
 
     # --- profiles
 
