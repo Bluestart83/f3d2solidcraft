@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from f3d2solidcraft.mappers import Context, Unsupported, definition, register
 from f3d2solidcraft.mappers.components import placed_point
+from f3d2solidcraft.mappers.planes import plane_for
 from f3d2solidcraft.model import Feature
 
 
@@ -80,14 +81,11 @@ def map_split_body(feature: Feature, ctx: Context) -> list[str]:
             f"the file gives {len(points)} piece(s) for this split, with a point off the plane for "
             f"{sum(p is not None for p in points.values())}; one point on each of two pieces is read"
         )
-    origin, normal = op.tool_frame
-    at = placed_point(ctx, origin)
-    tip = placed_point(ctx, tuple(o + n for o, n in zip(origin, normal)))
     out = ctx.engine.execute(
         "solid.split_body",
         {
             "body": name,
-            "plane": {"origin": list(at), "normal": [t - a for t, a in zip(tip, at)]},
+            "plane": plane_for(ctx, op.tool_datum, op.tool_frame),
             "name": feature.name,
         },
     )

@@ -124,7 +124,13 @@ class _Engine:
         return {"results": [{"class": self.place}]}
 
 
-def _run(engine, pieces=(("b1", (2.0, 0.0, 5.0)), ("b2", (2.0, 0.0, -5.0))), names=None):
+def _run(
+    engine,
+    pieces=(("b1", (2.0, 0.0, 5.0)), ("b2", (2.0, 0.0, -5.0))),
+    names=None,
+    planes=None,
+    tool_datum=None,
+):
     op = BodyOp(
         kind="split_body",
         operand_kind="resolved",
@@ -132,6 +138,7 @@ def _run(engine, pieces=(("b1", (2.0, 0.0, 5.0)), ("b2", (2.0, 0.0, -5.0))), nam
         tool_kind="plane",
         targets=("b1",),
         tool_frame=((0.0, 0.0, 1.0), (0.0, 0.0, 1.0)),
+        tool_datum=tool_datum,
         pieces=pieces,
     )
     feature = Feature(
@@ -145,6 +152,7 @@ def _run(engine, pieces=(("b1", (2.0, 0.0, 5.0)), ("b2", (2.0, 0.0, -5.0))), nam
     )
     design = Design(source="", parameters=[], sketches={}, features=[feature], bodies=[])
     ctx = Context(engine, design, {}, {}, {}, dict(names or {"b1": "Body1"}), {})
+    ctx.plane_names = dict(planes or {})
     return map_split_body(feature, ctx), ctx
 
 
@@ -159,6 +167,29 @@ def test_the_new_piece_takes_the_other_id_and_no_fixed_point_is_given():
         "name": "Split1",
     }
     assert warnings == [] and ctx.body_names == {"b1": "Body1", "b2": "Body2"}
+
+
+def test_a_split_along_a_datum_plane_is_given_the_plane_built_for_it():
+    split = parse_cadir(_split_doc({"kind": "datum", "value": {"feature": DATUM_F}})).features
+    assert split[1].body_op.tool_datum == split[0].item == 40
+    engine = _Engine(["Body2"])
+    _run(engine, planes={40: "Plane1"}, tool_datum=40)
+    assert engine.calls[0][1]["plane"] == "Plane1"
+
+
+def test_a_split_moves_with_its_plane(tools, tmp_path):
+    """On the engine: the plane 4 mm up goes to 6 mm, and the pieces follow."""
+    with Engine(tools.solidcraft_cli, [tmp_path]) as engine:
+        engine.new_design("split")
+        engine.execute("parameters.add", {"name": "cut", "expression": "4 mm"})
+        engine.execute("solid.box", {"length": 10, "width": 10, "height": 10, "body_name": "Body1"})
+        engine.execute("construct.plane.offset", {"base": "XY", "offset": "cut", "name": "Plane1"})
+        pieces = (("b1", (5.0, 0.0, 0.0)), ("b2", (5.0, 0.0, 10.0)))
+        _, ctx = _run(engine, pieces=pieces, planes={40: "Plane1"}, tool_datum=40)
+        engine.execute("parameters.change", {"name": "cut", "expression": "6 mm"})
+        sizes = {b["name"]: b["volume_mm3"] for b in engine.body_readings()}
+        assert sizes[ctx.body_names["b1"]] == pytest.approx(600.0)
+        assert sizes[ctx.body_names["b2"]] == pytest.approx(400.0)
 
 
 def test_the_ids_follow_the_pieces_when_the_engine_keeps_the_name_on_the_other_one():

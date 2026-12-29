@@ -1878,29 +1878,37 @@ _PRINCIPAL_PLANES = {
 }
 
 
+def _coincident_target(construction: dict) -> tuple[str | None, object]:
+    """What the one input of a construction lies on, as the wire tags it, or (None, None)."""
+    inputs = _list(construction.get("inputs"))
+    if len(inputs) != 1 or _tagged(_dict(_dict(inputs[0]).get("role")).get("relation"))[0] != "coincident":
+        return None, None
+    kind, reference = _tagged(_dict(inputs[0]).get("reference"))
+    how, picks = _tagged(_dict(reference).get("picks"))
+    if kind != "picks" or how != "named" or len(_list(picks)) != 1:
+        return None, None
+    return _tagged(_dict(_list(picks)[0]).get("target"))
+
+
 def _construction_plane(construction: object, defined: dict[str, dict]) -> dict | None:
     """The plane a construction input stands for, as `{origin, normal}`, or None.
 
     Where the file resolves the construction it gives the plane itself; otherwise a single input
     coincident with a datum plane feature (its frame, as that feature was read) or an origin plane.
+    A datum plane is named as well (`datum`, the feature's id), so what is built on it can follow it.
     """
     c = _dict(construction)
+    target, tv = _coincident_target(c)
+    datum = _dict(tv).get("feature") if target == "datum" else None
+    named = {"datum": datum} if isinstance(datum, str) else {}
     resolved = _dict(c.get("resolved"))
     origin, normal = _vec(resolved.get("origin")), _vec(resolved.get("normal"))
     if origin is not None and normal is not None:
-        return {"origin": list(origin), "normal": list(normal)}
-    inputs = _list(c.get("inputs"))
-    if len(inputs) != 1 or _tagged(_dict(_dict(inputs[0]).get("role")).get("relation"))[0] != "coincident":
-        return None
-    kind, reference = _tagged(_dict(inputs[0]).get("reference"))
-    how, picks = _tagged(_dict(reference).get("picks"))
-    if kind != "picks" or how != "named" or len(_list(picks)) != 1:
-        return None
-    target, tv = _tagged(_dict(_list(picks)[0]).get("target"))
-    if target == "datum":
-        frame = _dict(_dict(defined.get(_dict(tv).get("feature"))).get("frame"))
+        return {"origin": list(origin), "normal": list(normal), **named}
+    if named:
+        frame = _dict(_dict(defined.get(datum)).get("frame"))
         origin, normal = _vec(frame.get("origin")), _vec(frame.get("normal"))
-        return {"origin": list(origin), "normal": list(normal)} if origin and normal else None
+        return {"origin": list(origin), "normal": list(normal), **named} if origin and normal else None
     if target == "principal" and _dict(tv).get("entity") in _PRINCIPAL_PLANES:
         origin, normal = _PRINCIPAL_PLANES[_dict(tv)["entity"]]
         return {"origin": list(origin), "normal": list(normal)}

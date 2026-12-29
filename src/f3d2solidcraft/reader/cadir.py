@@ -535,6 +535,7 @@ def _draft(defn: dict) -> Draft:
         ),
         pull=_vec3(defn.get("pull")),
         neutral=(origin, normal) if origin and normal else None,
+        neutral_datum=_item_of(neutral.get("datum")),
     )
 
 
@@ -598,6 +599,7 @@ def _body_op(defn: dict, kind: str) -> BodyOp:
             else ()
         ),
         tool_frame=(origin, normal) if origin and normal else None,
+        tool_datum=_item_of(frame.get("datum")),
         pieces=tuple((p["body"], _vec3(p.get("point"))) for p in pieces if isinstance(p.get("body"), str)),
     )
 

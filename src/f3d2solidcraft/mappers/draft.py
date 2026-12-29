@@ -9,6 +9,7 @@ from f3d2solidcraft.mappers.components import placed_point
 from f3d2solidcraft.mappers.faces import found_faces
 from f3d2solidcraft.mappers.outputs import name_outputs
 from f3d2solidcraft.mappers.params import named_length
+from f3d2solidcraft.mappers.planes import plane_for
 from f3d2solidcraft.model import Feature, Vec3
 
 
@@ -31,8 +32,7 @@ def map_draft(feature: Feature, ctx: Context) -> list[str]:
         raise Unsupported(f"cadmpeg decoded this draft as {feature.definition_kind!r}")
     if draft.neutral is None or draft.pull is None:
         raise Unsupported("the file does not resolve this draft's neutral plane and pull direction")
-    origin, normal = draft.neutral
-    neutral = {"origin": list(placed_point(ctx, origin)), "normal": _placed_direction(ctx, normal)}
+    neutral = plane_for(ctx, draft.neutral_datum, draft.neutral)
     pull = _placed_direction(ctx, draft.pull)
     warnings: list[str] = []
     for index, s in enumerate(draft.sets):

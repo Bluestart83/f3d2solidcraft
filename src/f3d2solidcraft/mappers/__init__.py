@@ -95,6 +95,9 @@ class Context:
     # it: a pattern of features names what it repeats by those entries' names, which the engine
     # chooses for a feature built without one (a fillet is `Fillet1`, whatever Fusion called it).
     timeline_of: dict[int, tuple[int, ...]] = field(default_factory=dict)
+    # The engine's name for each datum plane built, by the Fusion timeline item that placed it: what
+    # a feature on that plane is given, so that it moves with it.
+    plane_names: dict[int, str] = field(default_factory=dict)
     # Set while a sketch is constrained one step at a time: whether its curves have left where the file
     # has them (`sketch._hold`).
     sketch_moved: Callable[[], bool] | None = None

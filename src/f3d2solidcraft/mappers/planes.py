@@ -5,8 +5,9 @@ from __future__ import annotations
 import math
 
 from f3d2solidcraft.mappers import Context, Unsupported, definition, register
+from f3d2solidcraft.mappers.components import placed_point
 from f3d2solidcraft.mappers.params import embedded, negated
-from f3d2solidcraft.model import Feature
+from f3d2solidcraft.model import Feature, Vec3
 
 # How square a normal has to be to an origin plane's own to count as parallel to it. Frames come out
 # of the file as exact axes (0.0, 0.0, -1.0), so this only absorbs float noise.
@@ -73,6 +74,24 @@ def _free_name(feature: Feature, ctx: Context) -> tuple[str, list[str]]:
         return feature.name, []
     name = f"{feature.name} (ord {feature.ordinal})"
     return name, [f"another feature is already called {feature.name!r}, so this one is built as {name!r}"]
+
+
+def _keep_name(feature: Feature, ctx: Context, name: str) -> None:
+    if feature.item is not None:
+        ctx.plane_names[feature.item] = name
+
+
+def plane_for(ctx: Context, datum: int | None, frame: tuple[Vec3, Vec3]) -> str | dict:
+    """A plane as a command takes it: the datum plane built for it, by name, else where the file has it.
+
+    By name the feature moves with the plane, as in Fusion; a fixed plane stays where it was read.
+    """
+    if datum in ctx.plane_names:
+        return ctx.plane_names[datum]
+    origin, normal = frame
+    at = placed_point(ctx, origin)
+    tip = placed_point(ctx, tuple(o + n for o, n in zip(origin, normal)))
+    return {"origin": list(at), "normal": [t - a for t, a in zip(tip, at)]}
 
 
 def _tilted(feature: Feature, ctx: Context, flat: int, name: str) -> list[str]:
@@ -161,10 +180,13 @@ def map_work_plane(feature: Feature, ctx: Context) -> list[str]:
                 "a datum plane tilted about two axes at once is not mapped "
                 f"(normal {frame.normal} lies along none of the coordinate planes)"
             )
-        return renamed + _tilted(feature, ctx, flat[0], name)
+        warnings = renamed + _tilted(feature, ctx, flat[0], name)
+        _keep_name(feature, ctx, name)
+        return warnings
     base, _ = next(entry for entry in _BASES if entry[1] == axis)
     offset = _placed(ctx, feature, frame.origin[axis], math.copysign(1.0, frame.normal[axis]))
     ctx.engine.execute("construct.plane.offset", {"base": base, "offset": offset, "name": name})
+    _keep_name(feature, ctx, name)
     warnings = list(renamed)
     in_plane = [
         f"{_NAMES[other]}={frame.origin[other]:.6g}"

@@ -379,6 +379,7 @@ class BodyOp:
     targets: tuple[str, ...] = ()
     # The plane a split cuts along, as a point on it and its normal, when its tool is a plane.
     tool_frame: tuple[Vec3, Vec3] | None = None
+    tool_datum: int | None = None  # the timeline item of the datum plane it is, when it is one
     # The bodies a split leaves, each with a point of it off the plane (None where none was read):
     # which of the pieces the engine makes each of the file's body ids names.
     pieces: tuple[tuple[str, Vec3 | None], ...] = ()
@@ -679,6 +680,7 @@ class Draft:
     sets: tuple[DraftSet, ...]
     pull: Vec3 | None
     neutral: tuple[Vec3, Vec3] | None  # a point on the neutral plane and its normal
+    neutral_datum: int | None = None  # the timeline item of the datum plane it is, when it is one
 
 
 @dataclass(frozen=True)
