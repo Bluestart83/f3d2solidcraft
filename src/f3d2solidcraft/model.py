@@ -92,6 +92,8 @@ class SketchDimension:
     # in both, and its member's `d1` is a 17.8 mm diameter where the root's `d1` is 55 mm. So such a
     # dimension is never looked up by name.
     foreign: bool = False
+    # Fusion measures with it and it does not drive: the sketch holds that size some other way.
+    driven: bool = False
 
 
 @dataclass(frozen=True)

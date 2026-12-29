@@ -319,6 +319,17 @@ def test_constraints_and_dimensions_translate_to_the_records_the_mappers_read():
     assert sketch.typed_dimensions[0].definition["first"] == {"kind": "entity", "entity": eid("c1:0")}
     assert sketch.typed_dimensions[1].definition["entities"] == [eid("c1:0"), eid("c3:0")]
     assert sketch.typed_dimensions[2].definition["entity"] == eid("c9:0")
+    assert not any(d.driven for d in sketch.typed_dimensions)
+
+
+def test_a_dimension_fusion_only_measures_with_is_told_from_one_that_drives():
+    along = {"a": entity("c1:0"), "b": entity("c3:0"), "along": {"kind": "vertical"}}
+    constraints = [constraint(n, {"kind": "distance", "value": {**along, "value": param(n)}}) for n in (8, 9)]
+    measured = {**parameter(9, "d9", 10.0, SKETCH_F), "definition": {"kind": "driven"}}
+    listed = [parameter(8, "d8", 10.0, SKETCH_F), measured]
+    doc = document([sketch_feature()], constraints=constraints, parameters=listed)
+    dims = parse_cadir(doc).sketches[SKETCH].typed_dimensions
+    assert [(d.parameter, d.driven) for d in dims] == [("d8", False), ("d9", True)]
 
 
 def test_parameters_keep_owner_value_and_kind():

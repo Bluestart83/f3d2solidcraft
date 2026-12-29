@@ -2294,6 +2294,7 @@ def _parameter(p: dict) -> dict:
         "expression": expression if isinstance(expression, str) else "",
         "refs": [_tagged(_dict(r).get("target"))[1] for r in _list(_dict(_tagged(dv)[1]).get("refs"))],
         "role": role if isinstance(role, str) else "",
+        "driven": definition == "driven",
         "unit": units[0].get("symbol") if len(units) == 1 and units[0].get("power") == 1 else "",
         "value": {"kind": quantity, "value": cached},
     }

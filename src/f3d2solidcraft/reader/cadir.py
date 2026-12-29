@@ -1255,6 +1255,7 @@ def parse_records(data: dict) -> CadirParts:
             )
         )
     parameters = _model_parameters(model)
+    measured = {p.get("id") for p in model.get("parameters") or [] if _dict(p).get("driven") is True}
     constraints: dict[str, list[SketchConstraint]] = {}
     dimensions: dict[str, list[SketchDimension]] = {}
     for c in model.get("sketch_constraints", []):
@@ -1266,7 +1267,14 @@ def parse_records(data: dict) -> CadirParts:
             ident, negated = named
             found = parameters.get(ident)
             dimensions.setdefault(c["sketch"], []).append(
-                SketchDimension(kind, found.name if found else "", defn, negated, _foreign(ident))
+                SketchDimension(
+                    kind,
+                    found.name if found else "",
+                    defn,
+                    negated,
+                    _foreign(ident),
+                    driven=ident in measured,
+                )
             )
             continue
         constraints.setdefault(c["sketch"], []).append(SketchConstraint(kind, defn))
