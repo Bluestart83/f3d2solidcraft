@@ -1,6 +1,7 @@
 """Surface Patch and Surface Stitch: what CADIR 11 resolves for each, and the commands they become."""
 
 import dataclasses
+import math
 
 import pytest
 from test_cadir11 import (
@@ -77,18 +78,19 @@ def _read_patch(patch: dict, surface: str = "plane") -> Patch:
     return f.patch
 
 
-def test_a_patch_reads_a_point_inside_each_edge_its_body_and_the_face_it_made():
+def test_a_patch_reads_points_along_each_edge_its_body_and_the_face_it_made():
     patch = _read_patch(_patch())
-    ((x, y, z),) = patch.edge_points
-    assert (x, y, z) == pytest.approx((-2.0, 0.0, 7.0))
-    assert patch == Patch("loops", ((x, y, z),), (ONE,), 0, False, "plane")
+    (along,) = patch.edge_points
+    assert len(along) == len(set(along)) == 16
+    assert all(math.hypot(x, y) == pytest.approx(2.0) and z == 7.0 for x, y, z in along)
+    assert patch == Patch("loops", (along,), (ONE,), 0, False, "plane")
     assert _read_patch(_patch(), surface="nurbs").surface == "nurbs"
 
 
 def test_an_edge_the_state_does_not_hold_keeps_its_place_in_the_loop():
     segments = [{"curve": picked("edge", e)} for e in ("e9", "gone")]
     patch = _read_patch(_patch(bounds={"kind": "loops", "outer": segments, "inner": [segments]}))
-    assert len(patch.edge_points) == 2 and patch.edge_points[1] is None and patch.edge_bodies[1] is None
+    assert len(patch.edge_points) == 2 and patch.edge_points[1] == () and patch.edge_bodies[1] is None
     assert patch.inner_loops == 1
 
 
@@ -137,7 +139,7 @@ def _context(engine, built: dict[str, str]) -> Context:
 
 
 def _patch_feature(**over) -> Feature:
-    patch = Patch("loops", ((1.0, 2.0, 3.0),), (ONE,), 0, False, "plane")
+    patch = Patch("loops", (((1.0, 2.0, 3.0), (4.0, 5.0, 3.0)),), (ONE,), 0, False, "plane")
     return Feature(
         ordinal=1,
         name="SurfacePatch1",
@@ -165,7 +167,7 @@ def test_a_flat_patch_is_one_command_on_the_edges():
     engine = _Recorder({"created_bodies": ["Body2"]})
     ctx = _context(engine, {ONE: "Body1"})
     assert map_patch(_patch_feature(), ctx) == []
-    params = {"body": "Body1", "edges": [[1.0, 2.0, 3.0]], "name": "SurfacePatch1"}
+    params = {"body": "Body1", "edges": [[1.0, 2.0, 3.0], [4.0, 5.0, 3.0]], "name": "SurfacePatch1"}
     assert engine.calls == [("surface.patch", params)]
     assert ctx.body_names[TWO] == "Body2"
 
@@ -176,7 +178,7 @@ def test_a_flat_patch_is_one_command_on_the_edges():
         ({"bounds": "profile"}, "bounded by a 'profile'"),
         ({"inner_loops": 1}, "1 inner boundary"),
         ({"passing": True}, "passes through other geometry"),
-        ({"edge_points": (None,)}, "does not resolve every edge"),
+        ({"edge_points": ((),)}, "does not resolve every edge"),
         ({"edge_points": ()}, "does not resolve every edge"),
         ({"surface": "nurbs"}, "the file's patch is a nurbs, not a plane"),
         ({"surface": None}, "does not give"),
@@ -246,7 +248,7 @@ def test_two_patches_and_a_stitch_close_a_tube_into_a_solid(tools, tmp_path):
         ctx = _context(engine, {ONE: tube})
         caps = ("f3d:brep:entity#4", "f3d:brep:entity#5")
         for z, cap in zip((0.0, 20.0), caps):
-            rim = _patch_feature(edge_points=((-10.0, 0.0, z),))
+            rim = _patch_feature(edge_points=(((-10.0, 0.0, z), (0.0, 10.0, z)),))
             map_patch(dataclasses.replace(rim, outputs=(cap,)), ctx)
         map_stitch(_stitch_feature(bodies=(ONE, *caps), tolerance_param=None), ctx)
         (solid,) = engine.body_readings([ctx.body_names[THREE]])

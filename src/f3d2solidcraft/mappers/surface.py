@@ -12,7 +12,7 @@ from f3d2solidcraft.model import Feature
 @register("SurfacePatch")
 @definition("patch")
 def map_patch(feature: Feature, ctx: Context) -> list[str]:
-    """One `surface.patch` on the edges the file resolves, each picked by a point inside it.
+    """One `surface.patch` on the edges the file resolves, each picked by the points along it.
 
     Read only where the file's own patch is a plane. A flat loop has one flat patch, whatever the
     continuity asked of its edges, and `surface.patch` makes exactly that plane; over any other loop
@@ -28,7 +28,7 @@ def map_patch(feature: Feature, ctx: Context) -> list[str]:
             f"this patch has {patch.inner_loops} inner boundary(ies) and "
             f"{'passes' if patch.passing else 'does not pass'} through other geometry; one outer loop is read"
         )
-    if not patch.edge_points or None in patch.edge_points:
+    if not patch.edge_points or not all(patch.edge_points):
         raise Unsupported("the file does not resolve every edge this patch is bounded by")
     if patch.surface != "plane":
         raise Unsupported(
@@ -46,7 +46,7 @@ def map_patch(feature: Feature, ctx: Context) -> list[str]:
         "surface.patch",
         {
             "body": name,
-            "edges": [list(placed_point(ctx, p)) for p in patch.edge_points],
+            "edges": [list(placed_point(ctx, p)) for along in patch.edge_points for p in along],
             "name": feature.name,
         },
     )

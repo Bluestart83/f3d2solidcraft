@@ -20,6 +20,7 @@ from f3d2solidcraft.model import (
     Extrude,
     FaceMotion,
     Feature,
+    Form,
     Frame,
     FrozenPiece,
     Loft,
@@ -879,11 +880,21 @@ def _sweep(defn: dict) -> Sweep:
     )
 
 
+def _form(defn: dict) -> Form:
+    return Form(
+        points=tuple(tuple(map(float, p)) for p in defn.get("points") or []),
+        faces=tuple(tuple(f) for f in defn.get("faces") or []),
+        unread=str(defn.get("unread") or ""),
+    )
+
+
 def _patch(defn: dict) -> Patch:
     edges = [_dict(e) for e in defn.get("edges") or []]
     return Patch(
         bounds=str(defn.get("bounds") or "unknown"),
-        edge_points=tuple(_vec3(e.get("point")) for e in edges),
+        edge_points=tuple(
+            tuple(p for p in (_vec3(q) for q in e.get("points") or []) if p is not None) for e in edges
+        ),
         edge_bodies=tuple(_name(e.get("body")) for e in edges),
         inner_loops=int(defn.get("inner_loops") or 0),
         passing=defn.get("passing") is True,
@@ -1337,6 +1348,7 @@ def parse_records(data: dict) -> CadirParts:
                 draft=_draft(defn) if kind == "draft" else None,
                 thread=_thread(defn) if kind == "thread" else None,
                 sweep=_sweep(defn) if kind == "sweep" else None,
+                form=_form(defn) if kind == "form" else None,
                 patch=_patch(defn) if kind == "patch" else None,
                 stitch=_stitch(defn) if kind == "knit" else None,
                 primitive=_dict(defn.get("solid")) if kind == "primitive" else None,

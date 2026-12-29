@@ -1941,8 +1941,64 @@ def _sweep(v: dict, values: _Values, entities: dict, loops: dict, before: dict) 
     }
 
 
+def _cage(subd: dict) -> dict:
+    """A T-spline cage as its control points and the points around each face.
+
+    `unread` says what it holds that a plain subdivision cage does not: a span of another length, a
+    weight, a sharp edge, or a face with a point part way along a side. Its creases follow its open
+    rims and the ring it closes on, which a cage without them has too, so only one elsewhere counts.
+    """
+    cage = _dict(subd.get("cage"))
+    vertices, edges = _list(cage.get("vertices")), _list(cage.get("edges"))
+    faces, uses, unread = [], {}, set()
+    for face in _list(cage.get("faces")):
+        ring = []
+        for side in _list(_dict(face).get("sides")):
+            along = _list(_dict(side).get("edges"))
+            if len(along) != 1:
+                unread.add("a point part way along the side of a face")
+            for use in along:
+                edge = _dict(use).get("edge")
+                ends = _list(_dict(edges[edge]).get("vertices"))
+                ring.append(ends[1] if _dict(use).get("reversed") else ends[0])
+                uses[edge] = uses.get(edge, 0) + 1
+        faces.append(ring)
+        if len(ring) != 4:
+            unread.add(f"a face with {len(ring)} sides")
+    if len({_dict(e).get("knot_interval") for e in edges}) > 1:
+        unread.add("spans of different lengths")
+    if any(_dict(v).get("weight", 1.0) != 1.0 for v in vertices):
+        unread.add("weighted points")
+    if any(s != 0.0 for e in edges for s in _list(_dict(e).get("sharpness"))):
+        unread.add("sharp edges")
+    if any(_dict(e).get("tag") == "crease" and uses.get(i) != 1 for i, e in enumerate(edges)):
+        unread.add("a crease inside the surface")
+    points = [_vec(_dict(v).get("point")) for v in vertices]
+    if not faces or None in points:
+        unread.add("no readable points")
+    return {"points": points, "faces": faces, "unread": ", ".join(sorted(unread))}
+
+
+def _unnamed(f: dict) -> str | None:
+    """What a timeline item cadmpeg gives no name is, for a row of its own in the report, or None.
+
+    The document's own nodes, which a merged package lists among the features, are none.
+    """
+    kind, value = _tagged(_dict(f.get("definition")).get("operation"))
+    if "name" in f or ":timeline-item#" not in str(f.get("id")) or kind not in ("unresolved", "native"):
+        return None
+    said = _dict(value).get("family") or _dict(value).get("kind") or "feature"
+    return str(said).rsplit(":", 1)[-1].capitalize()
+
+
+# Where along an edge of a patch's loop it is picked, as fractions of it. The rebuilt body can have
+# several edges where the file has one (a Form's rim is one per face of its cage), and each needs a
+# pick: these fall inside the pieces of an edge cut into up to 16 even ones, never where two meet.
+_ALONG = [(2 * k + 1) / 32 for k in range(16)]
+
+
 def _patch(v: dict, before: dict) -> dict:
-    """A Surface Patch: the edges of its outer loop, each with a point inside it and the body it is on.
+    """A Surface Patch: the edges of its outer loop, each with points along it and the body it is on.
 
     An edge the file does not resolve in the input state keeps its place with neither, so the loop
     never reads shorter than it is.
@@ -1953,10 +2009,10 @@ def _patch(v: dict, before: dict) -> dict:
     for segment in _list(_dict(bv).get("outer")):
         picked = _resolved(_dict(segment).get("curve"), "edge") or [None]
         for edge in picked:
-            point = _edge_interior(before, edge) if edge in faces else None
+            points = _edge_points(before, edge, _ALONG) if edge in faces else None
             edges.append(
                 {
-                    "point": [point["x"], point["y"], point["z"]] if point else None,
+                    "points": [list(p) for p in points or []],
                     "body": _body_of_face(before, faces[edge]) if edge in faces else None,
                 }
             )
@@ -2213,6 +2269,27 @@ def _occurrences(model: dict, root: object) -> list[dict]:
     return out
 
 
+def _held_bodies(geometry: dict) -> list[dict]:
+    """The current bodies a design shows: not the wires Fusion keeps aside, nor a T-spline's cage.
+
+    Neither is a body of the design. The STEP cadmpeg writes holds none of them, and counted as
+    bodies nothing had built they had the whole original imported beside a finished conversion. Solids
+    come before open bodies, the order that STEP names them in (`pairing.declared_name`).
+    """
+    regions = {r.get("id"): r.get("body") for r in _list(geometry.get("regions")) if isinstance(r, dict)}
+    cages = {
+        regions.get(s.get("region"))
+        for s in _list(geometry.get("shells"))
+        if any(_dict(m).get("kind") == "subd" for m in _list(_dict(s).get("members")))
+    }
+    held = [
+        b
+        for b in _list(geometry.get("bodies"))
+        if isinstance(b, dict) and b.get("kind") != "wire" and b.get("id") not in cages
+    ]
+    return sorted(held, key=lambda b: b.get("kind") == "sheet")
+
+
 def translate(doc: dict) -> dict:
     """The reader's internal record shape for a CADIR 11 document (see the module docstring)."""
     design, geometry, model = _dict(doc.get("design")), _dict(doc.get("geometry")), _dict(doc.get("model"))
@@ -2235,6 +2312,7 @@ def translate(doc: dict) -> dict:
     }
     order = [i for i in _timeline(design) if i in raw]
     order += [i for i in raw if i not in order]
+    forms = sum(_unnamed(f) == "Form" for f in raw.values())
     features = []
     history: list[tuple[str, dict, dict]] = []  # (feature id, state before, state after), in order
     defined: dict[str, dict] = {}
@@ -2266,6 +2344,11 @@ def translate(doc: dict) -> dict:
             record["name"] = f["name"]
         if label is not None:
             record["source_tag"] = label[0]
+        unnamed = _unnamed(f)
+        if unnamed is not None:
+            record["name"], record["source_tag"] = f"{unnamed} (unnamed in the file)", unnamed
+        if unnamed == "Form" and forms == 1 and len(_list(geometry.get("subds"))) == 1:
+            record["definition"] = {"definition": "form", **_cage(_dict(geometry["subds"][0]))}
         if isinstance(f.get("component"), str):
             record["product_definition"] = f["component"]
         after = states.at(ident)
@@ -2287,6 +2370,8 @@ def translate(doc: dict) -> dict:
                 record["outputs"] = [b for b in record["outputs"] if b in named or b in faced]
                 later = [s for i in order[ordinal + 1 :] if (s := states.at(i)) is not None]
                 record["definition"]["frozen"] = _frozen(doc, record["outputs"], after, later)
+            if record["definition"].get("definition") == "form":
+                record["definition"]["frozen"] = _frozen(doc, record["outputs"], after, [])
             if record["definition"].get("definition") == "patch":
                 record["definition"]["surface"] = _patch_surface(after, record["outputs"])
             if record["definition"].get("definition") == "knit" and len(record["outputs"]) == 1:
@@ -2332,6 +2417,7 @@ def translate(doc: dict) -> dict:
     return {
         "model": {
             **{arena: list(_list(geometry.get(arena))) for arena in _ARENAS.values()},
+            "bodies": _held_bodies(geometry),
             "features": features,
             "feature_input_topologies": list(topologies.values()),
             "parameters": [_parameter(p) for p in _list(design.get("parameters")) if isinstance(p, dict)],

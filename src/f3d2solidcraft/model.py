@@ -683,11 +683,21 @@ class Sweep:
 
 
 @dataclass(frozen=True)
+class Form:
+    """A Form: the control cage of its T-spline, as the file holds it."""
+
+    points: tuple[Vec3, ...]
+    faces: tuple[tuple[int, ...], ...]  # the points around each face, in order
+    unread: str  # what the cage holds beyond even spans, equal weights and four-sided faces, or ""
+
+
+@dataclass(frozen=True)
 class Patch:
     """A Surface Patch: a face over a closed loop, and what the file's own face is."""
 
     bounds: str  # loops (body edges or curves, segment by segment) | profile (sketch regions)
-    edge_points: tuple[Vec3 | None, ...]  # a point inside each edge of the outer loop
+    # Points along each edge of the outer loop, none at an end of it; empty for one that is not read.
+    edge_points: tuple[tuple[Vec3, ...], ...]
     edge_bodies: tuple[str | None, ...]  # the body each of them lies on in the input state
     inner_loops: int
     passing: bool  # goes through curves or points inside the loop
@@ -774,6 +784,7 @@ class Feature:
     draft: Draft | None = None
     thread: Thread | None = None
     sweep: Sweep | None = None
+    form: Form | None = None
     patch: Patch | None = None
     stitch: Stitch | None = None
     primitive: dict | None = None

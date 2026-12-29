@@ -154,6 +154,7 @@ from f3d2solidcraft.mappers import draft as _draft  # noqa: F401  (registers "Dr
 from f3d2solidcraft.mappers import edges as _edges  # noqa: F401  (registers "Fillet" and "Chamfer")
 from f3d2solidcraft.mappers import extrude as _extrude  # noqa: F401  (registers "Extrude")
 from f3d2solidcraft.mappers import faces as _faces  # noqa: F401  (registers "OffsetFaces")
+from f3d2solidcraft.mappers import form as _form  # noqa: F401  (registers "Form")
 from f3d2solidcraft.mappers import loft as _loft  # noqa: F401  (registers "Loft")
 from f3d2solidcraft.mappers import pattern as _pattern  # noqa: F401  (registers "Mirror")
 from f3d2solidcraft.mappers import planes as _planes  # noqa: F401  (registers "WorkPlane")
