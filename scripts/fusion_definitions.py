@@ -486,8 +486,9 @@ def _items(timeline) -> list:
         if _try(lambda: item.isGroup, False):
             for child in _collection(item):
                 add(child)
-        else:
-            found[item.index] = item
+        elif (index := _try(lambda: item.index)) is not None:
+            # An item Fusion gives no place is in no order with the others: nothing can stand on it.
+            found[index] = item
 
     for item in _collection(timeline):
         add(item)
