@@ -21,9 +21,9 @@ from f3d2solidcraft.mappers import Context, Unsupported, definition, fonts, regi
 from f3d2solidcraft.mappers.components import holder_of, placed_frame
 from f3d2solidcraft.mappers.following import followed
 from f3d2solidcraft.mappers.params import embedded, named_length, negated
-from f3d2solidcraft.mappers.projected import link_projected
+from f3d2solidcraft.mappers.projected import link_point, link_projected
 from f3d2solidcraft.mappers.sketch_pattern import KINDS, copies, make_pattern
-from f3d2solidcraft.model import Feature, Sketch, SketchEntity
+from f3d2solidcraft.model import Feature, Frame, Sketch, SketchEntity
 
 
 def _uv(p: dict) -> list[float]:
@@ -586,19 +586,33 @@ def _place_of(point: SketchEntity) -> tuple[float, float] | None:
     return None if u is None or v is None else (u, v)
 
 
-def _draw_points(ctx: Context, sketch: Sketch, points: list[_Point]) -> list[_Point]:
+def _draw_points(ctx: Context, sketch: Sketch, frame: Frame, points: list[_Point]) -> list[_Point]:
     """Draw the points the sketch's constraints or dimensions name that no drawn curve brings.
 
     A point of its own (the middle of a rectangle, a corner a sketch fillet cut away) is nothing to
-    draw until something is held to it, and then what hangs on it is lost without it.
+    draw until something is held to it, and then what hangs on it is lost without it. One Fusion projects
+    stays where its source is, so it is linked to that vertex or fixed, even where a curve of the
+    sketch has a point too: it is what holds the curve there.
     """
     out: list[_Point] = []
     for e in _named_points(sketch):
         at = _place_of(e)
-        if at is None or _point_at(points + out, at) is not None:
+        if at is None:
             continue
-        drawn = ctx.engine.execute("sketch.point", {"point": list(at), "connect": False})
-        out.append((drawn["point"], at))
+        met = _point_at(points + out, at)
+        if not e.derived:
+            if met is None:
+                drawn = ctx.engine.execute("sketch.point", {"point": list(at), "connect": False})["point"]
+                out.append((drawn, at))
+            continue
+        held = link_point(ctx, frame, at)
+        if held is None:
+            held = ctx.engine.execute("sketch.point", {"point": list(at), "connect": False})["point"]
+            _constrain(ctx, "fixed", "sketch.constraint.fix", {"entities": [held]})
+        if met is None:
+            out.append((held, at))
+        else:
+            _constrain(ctx, "coincident", "sketch.constraint.coincident", {"a": met.id, "b": held})
     return out
 
 
@@ -1325,7 +1339,7 @@ def build_sketch(sketch: Sketch, name: str | None, ctx: Context) -> list[str]:
     warnings += _fix_derived(ctx, [e for e in drawable if e.id not in linked])
     points = _engine_points(ctx, sketch)
     points += _join_free_ends(ctx, created["name"], drawable, points)
-    points += _draw_points(ctx, sketch, points)
+    points += _draw_points(ctx, sketch, frame, points)
     for c in sketch.constraints:
         if c.kind in ("horizontal", "vertical"):
             cid, why = _one_curve(ctx, c.definition.get("entity", ""))

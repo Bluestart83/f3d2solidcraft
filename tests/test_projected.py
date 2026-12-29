@@ -106,3 +106,31 @@ def test_a_constraint_on_a_projected_curve_is_applied(tools):
         _grow(eng, 22)
         assert _curve(eng, ctx, "s", "m")["start_at"][0] == pytest.approx(22)
         assert _curve(eng, ctx, "s", "l")["end_at"][0] == pytest.approx(17)
+
+
+def _corner(name, u, v, derived=True):
+    return SketchEntity(name, "point", False, {"position": {"u": float(u), "v": float(v)}}, derived=derived)
+
+
+def test_a_projected_point_holds_what_meets_it_and_follows_its_vertex(tools):
+    """The line's end and the projected point are one place in the file, joined by a coincidence."""
+    with Engine(tools.solidcraft_cli) as eng:
+        eng.new_design()
+        eng.execute("parameters.add", {"name": "W", "expression": "20 mm"})
+        eng.execute("solid.box", {"length": "W", "width": 10, "height": 5, "corner": [0, 0, 0]})
+        entities = (_line("l", (20, 10), (30, 14)), _corner("p", 20, 10), _corner("e", 20, 10, derived=False))
+        held = SketchConstraint("coincident", {"kind": "coincident", "entities": ["e", "p"]})
+        ctx, _ = _built(eng, _sketch("s", 5.0, entities, (held,)), bodies=["Body1"])
+        _grow(eng, 23)
+        assert _curve(eng, ctx, "s", "l")["start_at"] == pytest.approx([23, 10])
+
+
+def test_a_projected_point_with_no_source_stays_where_it_is(tools):
+    with Engine(tools.solidcraft_cli) as eng:
+        eng.new_design()
+        entities = (_line("l", (2, 1), (9, 1)), _corner("p", 2, 1), _corner("e", 2, 1, derived=False))
+        held = SketchConstraint("coincident", {"kind": "coincident", "entities": ["e", "p"]})
+        level = SketchConstraint("horizontal", {"kind": "horizontal", "entity": "l"})
+        ctx, _ = _built(eng, _sketch("s", 0.0, entities, (held, level)))
+        assert _curve(eng, ctx, "s", "l")["start_at"] == pytest.approx([2, 1])
+        assert eng.query("sketch.solve", {"sketch": "s"})["dof"] == 1

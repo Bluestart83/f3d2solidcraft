@@ -32,6 +32,7 @@ class _Source(NamedTuple):
     height: float  # how far it lies from the sketch's plane
     marks: _Marks
     ref: dict  # as `sketch.project` names it
+    at: tuple = ()  # an edge's ends, in the design's coordinates
 
 
 class _Plane:
@@ -86,6 +87,29 @@ def link_projected(
     return linked
 
 
+def link_point(ctx: Context, frame: Frame, at: _Flat) -> str | None:
+    """Project into the open sketch the vertex of a rebuilt body that is this point, or None."""
+    plane = _Plane(frame)
+    seen = [
+        (plane.height(p), p, s.ref["body"])
+        for s in _edges(ctx, plane)
+        for p in s.at
+        if math.dist(plane.flat(p), at) <= SOURCE_TOLERANCE
+    ]
+    if not seen:
+        return None
+    _, vertex, body = min(seen, key=lambda v: v[0])
+    try:
+        made = ctx.engine.execute("sketch.project", {"refs": [{"vertex": vertex, "body": body}]})
+    except CommandRefused:
+        return None
+    points = made["created"]["points"]
+    if len(points) == 1:
+        return points[0]
+    ctx.engine.undo()
+    return None
+
+
 def _edges(ctx: Context, plane: _Plane) -> list[_Source]:
     """The edges of the bodies rebuilt so far, seen on the plane."""
     live = set(ctx.engine.body_names())
@@ -105,7 +129,7 @@ def _edges(ctx: Context, plane: _Plane) -> list[_Source]:
                 if not level or abs(edge["length"] - 2 * math.pi * radius) > _ROUND * edge["length"]:
                     continue
                 marks = _Marks(None, tuple((a + b) / 2 for a, b in zip(flat[0], flat[2])), radius)
-            out.append(_Source(plane.height(middle), marks, {"edge": middle, "body": body}))
+            out.append(_Source(plane.height(middle), marks, {"edge": middle, "body": body}, (start, end)))
     return out
 
 
