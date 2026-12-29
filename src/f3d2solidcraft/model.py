@@ -647,6 +647,28 @@ class Sweep:
 
 
 @dataclass(frozen=True)
+class Patch:
+    """A Surface Patch: a face over a closed loop, and what the file's own face is."""
+
+    bounds: str  # loops (body edges or curves, segment by segment) | profile (sketch regions)
+    edge_points: tuple[Vec3 | None, ...]  # a point inside each edge of the outer loop
+    edge_bodies: tuple[str | None, ...]  # the body each of them lies on in the input state
+    inner_loops: int
+    passing: bool  # goes through curves or points inside the loop
+    surface: str | None  # the kind of the one face the file has for it (`plane`, ...)
+
+
+@dataclass(frozen=True)
+class Stitch:
+    """A Surface Stitch: bodies sewn along the edges they share."""
+
+    bodies: tuple[str, ...]  # in the file's order; empty where one is not resolved
+    tolerance: float | None  # mm
+    tolerance_param: str | None
+    solid: bool | None  # whether the one body it leaves is a solid; None when it leaves another number
+
+
+@dataclass(frozen=True)
 class Mesh:
     """A triangle mesh in the root's coordinates, millimetres: what a Fusion mesh base feature holds."""
 
@@ -716,6 +738,8 @@ class Feature:
     draft: Draft | None = None
     thread: Thread | None = None
     sweep: Sweep | None = None
+    patch: Patch | None = None
+    stitch: Stitch | None = None
     primitive: dict | None = None
     meshes: tuple[Mesh, ...] = ()  # a mesh base feature: the meshes it holds
     frozen: tuple[FrozenPiece, ...] = ()  # a base feature: the B-rep it holds, lump by lump

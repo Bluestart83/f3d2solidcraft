@@ -28,6 +28,7 @@ from f3d2solidcraft.model import (
     ModelParameter,
     Occurrence,
     Paint,
+    Patch,
     Pattern,
     ProfileEdge,
     RegionPick,
@@ -37,6 +38,7 @@ from f3d2solidcraft.model import (
     SketchConstraint,
     SketchDimension,
     SketchEntity,
+    Stitch,
     Sweep,
     Thread,
     TrimmedSegment,
@@ -872,6 +874,28 @@ def _sweep(defn: dict) -> Sweep:
     )
 
 
+def _patch(defn: dict) -> Patch:
+    edges = [_dict(e) for e in defn.get("edges") or []]
+    return Patch(
+        bounds=str(defn.get("bounds") or "unknown"),
+        edge_points=tuple(_vec3(e.get("point")) for e in edges),
+        edge_bodies=tuple(_name(e.get("body")) for e in edges),
+        inner_loops=int(defn.get("inner_loops") or 0),
+        passing=defn.get("passing") is True,
+        surface=_name(defn.get("surface")),
+    )
+
+
+def _stitch(defn: dict) -> Stitch:
+    solid = defn.get("solid")
+    return Stitch(
+        bodies=_ids(defn.get("bodies")),
+        tolerance=_number(defn.get("tolerance")),
+        tolerance_param=_name(defn.get("tolerance_parameter")),
+        solid=solid if isinstance(solid, bool) else None,
+    )
+
+
 def _base_flange(defn: dict) -> BaseFlange:
     """The base flange recipe as the file states it: a profile, a thickness and a side.
 
@@ -1308,6 +1332,8 @@ def parse_records(data: dict) -> CadirParts:
                 draft=_draft(defn) if kind == "draft" else None,
                 thread=_thread(defn) if kind == "thread" else None,
                 sweep=_sweep(defn) if kind == "sweep" else None,
+                patch=_patch(defn) if kind == "patch" else None,
+                stitch=_stitch(defn) if kind == "knit" else None,
                 primitive=_dict(defn.get("solid")) if kind == "primitive" else None,
                 meshes=_meshes(defn) if kind == "mesh_base_feature" else (),
                 frozen=tuple(FrozenPiece(**piece) for piece in defn.get("frozen") or ()),

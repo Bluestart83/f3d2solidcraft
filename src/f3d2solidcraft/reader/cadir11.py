@@ -1871,6 +1871,50 @@ def _sweep(v: dict, values: _Values, entities: dict, loops: dict, before: dict) 
     }
 
 
+def _patch(v: dict, before: dict) -> dict:
+    """A Surface Patch: the edges of its outer loop, each with a point inside it and the body it is on.
+
+    An edge the file does not resolve in the input state keeps its place with neither, so the loop
+    never reads shorter than it is.
+    """
+    bounds, bv = _tagged(v.get("bounds"))
+    faces = {e: f for f in before["faces"] for e in _face_edges(before, f)}
+    edges = []
+    for segment in _list(_dict(bv).get("outer")):
+        picked = _resolved(_dict(segment).get("curve"), "edge") or [None]
+        for edge in picked:
+            point = _edge_interior(before, edge) if edge in faces else None
+            edges.append(
+                {
+                    "point": [point["x"], point["y"], point["z"]] if point else None,
+                    "body": _body_of_face(before, faces[edge]) if edge in faces else None,
+                }
+            )
+    return {
+        "definition": "patch",
+        "bounds": bounds or "unknown",
+        "edges": edges,
+        "inner_loops": len(_list(_dict(bv).get("inner"))),
+        "passing": v.get("passing") is not None,
+    }
+
+
+def _patch_surface(after: dict, outputs: list[str]) -> str | None:
+    """The kind of surface a patch made, where it is the one face of the one body it made."""
+    made = [_surface_of(after, f)["kind"] for f in after["faces"] if _body_of_face(after, f) in outputs]
+    return made[0] if len(outputs) == len(made) == 1 else None
+
+
+def _knit(v: dict, values: _Values) -> dict:
+    """A Surface Stitch: the bodies it sews, in the file's order, and the gap it closes."""
+    return {
+        "definition": "knit",
+        "bodies": _resolved(v.get("elements"), "body") or [],
+        "tolerance": values.number(v.get("tolerance")),
+        "tolerance_parameter": values.parameter(v.get("tolerance"))[0],
+    }
+
+
 # How far from a split's plane a point of a piece must lie to say which side the piece is on, in mm.
 _SIDE_DUST = 1e-4
 
@@ -1966,6 +2010,10 @@ def _definition(
         return _thread(v, values, before)
     if kind == "sweep":
         return _sweep(v, values, entities, loops, before)
+    if kind == "patch":
+        return _patch(v, before)
+    if kind == "knit":
+        return _knit(v, values)
     # CADIR 11's own opaque records: cadmpeg typed nothing, so no mapper can rebuild them.
     if kind in (None, "native", "unresolved"):
         return {"definition": "native", "kind": kind or "unknown"}
@@ -2160,6 +2208,11 @@ def translate(doc: dict) -> dict:
                 record["outputs"] = [b for b in record["outputs"] if b in named or b in faced]
                 later = [s for i in order[ordinal + 1 :] if (s := states.at(i)) is not None]
                 record["definition"]["frozen"] = _frozen(doc, record["outputs"], after, later)
+            if record["definition"].get("definition") == "patch":
+                record["definition"]["surface"] = _patch_surface(after, record["outputs"])
+            if record["definition"].get("definition") == "knit" and len(record["outputs"]) == 1:
+                left = _dict(after["bodies"][record["outputs"][0]]).get("kind")
+                record["definition"]["solid"] = left == "solid"
             if record["definition"].get("definition") == "revolve" and len(record["outputs"]) == 1:
                 record["definition"]["output_shape"] = _body_shape(after, record["outputs"][0])
             if record["definition"].get("definition") == "pattern" and _dict(

@@ -163,5 +163,6 @@ from f3d2solidcraft.mappers import revolve as _revolve  # noqa: F401  (registers
 from f3d2solidcraft.mappers import sheet as _sheet  # noqa: F401  (registers "BaseFlange")
 from f3d2solidcraft.mappers import shell as _shell  # noqa: F401  (registers "Shell")
 from f3d2solidcraft.mappers import sketch as _sketch  # noqa: F401  (registers "Sketch")
+from f3d2solidcraft.mappers import surface as _surface  # noqa: F401  (registers "SurfacePatch", "SurfaceStitch")
 from f3d2solidcraft.mappers import sweep as _sweep  # noqa: F401  (registers "Sweep")
 from f3d2solidcraft.mappers import thread as _thread  # noqa: F401  (registers "Thread")
