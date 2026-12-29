@@ -21,6 +21,13 @@
 - A circular pattern spread on both sides of its seed is built that way, where it came out on one side and
   was reported exact. Every pattern and mirror is now checked against where the file has its copies.
 - A loft section takes the regions the file picks in its sketch, not the whole sketch.
+- A loft of a circle to an outline is paired the first way that gives the body the file measures, and is
+  refused when none does.
+- With `--definitions`, a sketch follows the plane or the body it stands on, an extrude stops at the face or
+  the vertex itself, features have the names given in Fusion, and constraints and dimensions the file leaves
+  unread are Fusion's.
+- A text in a font SolidCraft cannot open by name is drawn from a file of the same font, when an application
+  keeps one and it gives Fusion's outline. SolidCraft is then allowed to read that file's folder.
 
 ## 0.4.2
 

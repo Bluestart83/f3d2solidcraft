@@ -226,37 +226,57 @@ measures that, and only 4 designs passed it when this was written.
 
 ## Lot 6: definitions read from Fusion (SolidCraft 0.77.0, cadmpeg main)
 
-- `scripts/fusion_definitions.py` asks the running Fusion app for what cadmpeg leaves opaque (extrudes,
-  revolves, lofts, sweeps, patterns, sketch texts, each body's own measure) and writes a sidecar JSON.
-  **Not yet run inside Fusion**: the app was held by a dialog only its owner can answer. Its host side
-  is tested, the part that runs in Fusion is not.
+**What it does**
+
+- `scripts/fusion_definitions.py` asks the running Fusion app for what cadmpeg leaves opaque: extrudes,
+  revolves, lofts, sweeps, sketch texts, planes and what each sketch stands on, constraints and dimensions,
+  each body's own measure, each item's own name. `--file` imports the `.f3d` into a new document and closes
+  it unsaved, so the sidecar is of the very design converted. Run on 19 designs.
 - `convert --definitions FILE|FOLDER` (and `bench --definitions`) lays the sidecar over the file. It
   fills only what cadmpeg left unread, after checking the sketch's plane, the operation and the sizes
-  both state; a mismatch leaves the feature as it was and is said. Each part taken is named on the
-  feature's row. Without the option nothing changes.
-- A profile over several sketches, texts or faces is one extrude per kind, of the same extent. A sketch
-  text stays live text, and the extrude takes it by its link, so it follows the words.
-- Patterns: a circular pattern spread on both sides of its seed was built one-sided and counted exact,
-  because the reader dropped the field and nothing compared the copies with the file. Every pattern and
-  mirror is now checked against the surfaces the file gains with it, and an unread spread is read off
-  them or refused.
-- Lofts: a section takes the regions the file picks, no longer its whole sketch; the corners of an
-  outline meet a circle where Fusion has them (inferred: the rule rests on one file).
-- Also: a region named after a line traced over another is found, two faces of one cylinder are told
-  apart, an extrude can stop at a face carried on past its edges.
+  both state; a mismatch leaves the feature as it was and is said. Without the option nothing changes.
+- A sketch text stays live text, and the extrude takes it by its link. A font SolidCraft cannot open by
+  name is drawn from a file of the same family when its outline is Fusion's; the report names the file. The
+  engine is then allowed to read that file's folder, which it was not before.
+- Patterns: one spread on both sides of its seed was built one-sided and counted exact. Every pattern
+  and mirror is now checked against the surfaces the file gains with it.
+- Lofts: a section takes the regions the file picks. How a circle is paired with an outline is not in the
+  file, so the ways are tried in order, from SolidCraft's own pairing to the finest its command takes. The
+  first that builds stands until a later feature on it is refused or the finished body is not the one the
+  file measures; with none left the loft is refused (`choices.py`). An earlier version held arcs every 20
+  degrees, a value that had passed on one loft; by the rule that loft needs the corners alone.
 
-| Bench of the 36 designs, no sidecar | 0.77 baseline | tree at `ff4cedb` (with lot 5's `99e4fd7`) |
-|---|---|---|
-| features exact / inferred / fallback / failed | 324 / 12 / 211 / 3 | 332 / 12 / 204 / 2 |
-| bodies native / imported | 24 / 25 | 25 / 24 |
-| designs verified | 28 | 28 |
+**What follows a parameter now**
 
-No count regressed. Run times are not compared: the machine was loaded.
+- A sketch moves with the parameters its plane follows down to a fixed plane, or with the body it stands on,
+  read by a driven dimension on an edge of its face.
+- An extrude stops at the face itself. Fusion counts the offset out of the face's body, so it stops short of
+  a face that looks back at the extrude: 6 of 6 clear cases, on 4 private designs. The offset from a vertex was
+  read once only, so it is not followed.
+- Tapers and offsets at zero keep their parameter.
 
-With sidecars written by hand in place of Fusion's, on seven of the nine designs this lot is about: one is
-parametric from end to end and verified; one is native throughout but not verified (volume within 0.1 %,
-centre of mass 0.02 mm off, more faces); the others get past the definition or stop on it, and meet a
-next blocker. This says what the converter does with a right definition, not that the nine are done.
+**What cannot follow, and why**
 
-Open: the export itself; two SolidCraft refusals met on the way (a cylindrical face moved past the edge
-of the face beside it, and a font kept in the old Macintosh suitcase format).
+- A taper with the second side To Object is refused by SolidCraft ("not supported yet"): the face is
+  followed, the taper is not.
+- Two limits on one side with a taper: Fusion slopes from the sketch plane and also cuts beside the nearer
+  limit, which one extrude cannot say. The tapers are not followed.
+- A change that splits a picked region: Fusion picks its regions again by its own rule. On a symmetric
+  design its result was no longer symmetric, so it is not a target to match.
+- When two regions of a sketch have the same boundary curves, SolidCraft stores bare indices and a rebuild
+  can take the other region without a warning. None of the 17 converted designs checked has one.
+- A sweep along a body's edges takes a fixed list, with no chain of tangent edges: a change that adds an edge
+  on the way breaks it.
+- Fusion's older sketch texts, which have no layout record, are spaced otherwise than SolidCraft spaces them:
+  on both designs that have one the outline differs (0.1 mm and 0.9 mm on a side), and the report says so.
+
+**Constants reviewed (each is a tolerance with a reason, or checked against the file)**
+
+| Constant | What it rests on |
+|---|---|
+| loft connectors, 64 at most | the command refuses 65 |
+| area of a region, 1e-3 | what the verification allows a body's volume |
+| centre of a region | worked out from the strokes Fusion draws the region with |
+| outline of a font, 0.01 mm | what the verification allows a finished body's surface |
+| level measured from 100 body sizes behind | a dimension has no sign; tested from 0.5 mm to 30 m |
+| 1e-4 mm between Fusion's figures and the file's, 1e-5 mm for a vertex | numerical, both state full precision |
