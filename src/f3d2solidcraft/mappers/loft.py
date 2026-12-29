@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import itertools
 import math
 from itertools import pairwise
 from types import SimpleNamespace
 
+from f3d2solidcraft.choices import offer
 from f3d2solidcraft.geometry import _cross, entity_points, polygon_centroid
 from f3d2solidcraft.mappers import JOIN_TOUCHING, Context, Unsupported, definition, register
 from f3d2solidcraft.mappers.extrude import _by_entities, engine_profiles
@@ -28,10 +30,6 @@ ORIGIN_DUST = 1e-9
 APEX_DUST = 1e-6
 # How far from parallel two unit normals may be (the sine between them) and their planes be parallel.
 PARALLEL = 1e-9
-# How much of an arc may run between two connectors. The closer, the nearer Fusion's walls, but some
-# steps give walls the kernel then fails to join to the body beside them: on the one loft read 22.5, 30,
-# 36 and 45 degrees do, and 20 does not.
-ARC_STEP = math.radians(20.0)
 # The most connectors `solid.loft` takes.
 MAX_CONNECTORS = 64
 
@@ -78,16 +76,18 @@ def _length(points: list) -> float:
     return sum(math.dist(a, b) for a, b in pairwise(points))
 
 
-def _corner_connectors(ctx: Context, sections: tuple[LoftSection, ...]) -> list[list[dict]]:
-    """Where a full circle meets the corners of the outline it is lofted to, as Fusion pairs them.
+def _corner_connectors(ctx: Context, sections: tuple[LoftSection, ...]) -> list[tuple[str, list[list[dict]]]]:
+    """Ways a full circle can meet the outline it is lofted to where Fusion has its corners.
 
     A circle has no corner, so each kernel chooses: SolidCraft pairs a corner with the point of the
     circle in the same direction from the middle. Read off the ruled face of a private design's loft
     (a circle to a slot), Fusion does so for the corner the outline starts at, the start of the first
     curve the file lists, and spaces the outline along the circle by its length, corners and all.
-    Between two connectors the engine runs an arc by its own parameter, so an arc is held along the way
-    too (`ARC_STEP`): on that loft it took the volume from 3e-4 to 1e-5 of Fusion's own measure. Empty
-    unless the loft is one full circle and one outline of lines and arcs, on parallel planes.
+    Between two connectors the engine runs an arc by its own parameter, not by its length, so an arc held
+    along the way too is nearer. How near is near enough, and which the kernel then joins to the bodies
+    beside, nothing says beforehand: the ways go from the corners alone to the finest the command takes
+    (`choices`). None unless the loft is one full circle and one outline of lines and arcs, on parallel
+    planes.
     """
     if len(sections) != 2:
         return []
@@ -122,24 +122,31 @@ def _corner_connectors(ctx: Context, sections: tuple[LoftSection, ...]) -> list[
     drawn = [ctx.curve_ids.get(e.id, ()) for e in curves]
     if len(circle) != 1 or any(len(d) != 1 for d in drawn):
         return []
-    connectors, run = [], 0.0
-    for entity, (curve,), ahead, length in zip(curves, drawn, forward, lengths):
-        pieces = _held(entity)
-        for piece in range(pieces):
-            along = (run + length * piece / pieces) / sum(lengths)
-            on_circle = {"curve": circle[0], "at": (start + math.copysign(along, turn)) % 1.0}
-            pair = [on_circle, {"curve": curve, "at": (piece if ahead else pieces - piece) / pieces}]
-            connectors.append(pair if round_ == 0 else pair[::-1])
-        run += length
-    return connectors if len(connectors) <= MAX_CONNECTORS else []
+    swept = [_swept(e) for e in curves]
+    ways: list[tuple[str, list[list[dict]]]] = []
+    for finest in itertools.count(1):
+        # The longest arc in so many pieces, and the others in pieces no longer.
+        pieces = [max(1, math.ceil(finest * s / max(swept) - PARALLEL)) if s else 1 for s in swept]
+        if sum(pieces) > MAX_CONNECTORS:
+            return ways
+        connectors, run = [], 0.0
+        for (curve,), ahead, length, count in zip(drawn, forward, lengths, pieces):
+            for piece in range(count):
+                along = (run + length * piece / count) / sum(lengths)
+                on_circle = {"curve": circle[0], "at": (start + math.copysign(along, turn)) % 1.0}
+                pair = [on_circle, {"curve": curve, "at": (piece if ahead else count - piece) / count}]
+                connectors.append(pair if round_ == 0 else pair[::-1])
+            run += length
+        said = "its corners spaced along the circle as along the outline"
+        ways.append((said + (f", its longest arc held in {finest} pieces" if finest > 1 else ""), connectors))
+        if not any(swept):
+            return ways
 
 
-def _held(entity: SketchEntity) -> int:
-    """How many connectors hold a curve of an outline: its start, and one each `ARC_STEP` of an arc."""
-    if entity.kind != "arc":
-        return 1
-    swept = abs(float(entity.geometry["end_angle"]) - float(entity.geometry["start_angle"]))
-    return max(1, math.ceil(swept / ARC_STEP - PARALLEL))
+def _swept(entity: SketchEntity) -> float:
+    """The angle an arc turns through, 0 for a line."""
+    g = entity.geometry
+    return abs(float(g["end_angle"]) - float(g["start_angle"])) if entity.kind == "arc" else 0.0
 
 
 def _across(there: Frame, here: Frame, point) -> tuple[float, float]:
@@ -272,14 +279,9 @@ def map_loft(feature: Feature, ctx: Context) -> list[str] | tuple[str, list[str]
     }
     if operation != "new":
         params["targets"] = targets
-    connectors = _corner_connectors(ctx, loft.sections)
-    if connectors:
-        params["connectors"] = connectors
-        warnings.append(
-            "the corners of one section meet the circle of the other where Fusion's lofts have them, "
-            "spaced along it as they are along the outline"
-        )
-    out = ctx.engine.execute("solid.loft", params)
+    ways = [("the sections paired as SolidCraft pairs them", {**params, "connectors": []})]
+    ways += [(said, {**params, "connectors": c}) for said, c in _corner_connectors(ctx, loft.sections)]
+    out = offer(ctx, feature, "solid.loft", ways)
     name_outputs(feature, ctx, out, warnings)
-    # Where the corners meet the circle is how Fusion lofts, not a reading of this file.
-    return ("inferred", warnings) if connectors else warnings
+    # Which way Fusion lofts is not a reading of this file.
+    return ("inferred", warnings) if len(ways) > 1 else warnings

@@ -103,6 +103,8 @@ class Context:
     sketch_moved: Callable[[], bool] | None = None
     # The parameters that measure where a face or an edge of a rebuilt body is (`following._level`).
     levels: dict[tuple, str] = field(default_factory=dict)
+    # The features built in one of several ways the file does not tell apart (`choices`).
+    choices: list = field(default_factory=list)
 
 
 Mapper = Callable[[Feature, Context], list[str] | tuple[str, list[str]]]

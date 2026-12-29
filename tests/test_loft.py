@@ -225,7 +225,7 @@ def test_the_corners_of_an_outline_meet_a_circle_spaced_as_along_the_outline(too
         ctx = Context(eng, Design("", [], sketches, [feature], []), {}, {}, {}, {}, {})
         for sid in ("r", "o"):
             build_sketch(sketches[sid], sid, ctx)
-        connectors = _corner_connectors(ctx, sections)
+        ((_, connectors),) = _corner_connectors(ctx, sections)
         status, _said = map_loft(feature, ctx)
         (body,) = eng.measure()["bodies"]
     first = math.atan2(-1.0, -3.0) / (2 * math.pi) % 1.0
