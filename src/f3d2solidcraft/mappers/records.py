@@ -8,27 +8,109 @@ import struct
 from pathlib import Path
 
 from f3d2solidcraft.mappers import Context, NoGeometry, Unsupported, definition, register
-from f3d2solidcraft.model import Feature, Mesh
+from f3d2solidcraft.mappers.components import ROOT
+from f3d2solidcraft.model import Feature, FrozenPiece, Mesh
 
 # STL stores single-precision floats: the volume and box are compared within what that rounding moves.
 MESH_VOLUME_TOLERANCE = 1e-5
 MESH_BOX_TOLERANCE = 1e-4
+# A base feature's B-rep, measured by cadmpeg in the file and by SolidCraft once imported: areas and
+# volumes relative, the box in millimetres (the converter's own box tolerance, `fallback.same_body`).
+FROZEN_TOLERANCE = 1e-5
+FROZEN_BOX_TOLERANCE = 0.01
+
+
+def _off(name: str, wanted: float | None, got: float | None) -> list[str]:
+    """How a measure of the import differs from the file's, or nothing when it does not."""
+    if wanted is None and got is None:
+        return []
+    if wanted is None or got is None or not math.isclose(wanted, got, rel_tol=FROZEN_TOLERANCE):
+        return [f"{name} {got} against {wanted}"]
+    return []
+
+
+def _differences(piece: FrozenPiece, reading: dict) -> list[str]:
+    """What the import of a lump measures otherwise than the file's own B-rep of it."""
+    out = _off("area", piece.area, reading.get("area_mm2"))
+    out += _off("volume", piece.volume, reading.get("volume_mm3"))
+    # `faces` counts neighbours on one surface as one face, `kernel` counts them as the file does.
+    counted = {reading.get("faces"), (reading.get("kernel") or {}).get("faces")}
+    if piece.faces not in counted:
+        out.append(f"{reading.get('faces')} faces against {piece.faces}")
+    box = reading.get("bbox") or {}
+    got = [*box.get("min", ()), *box.get("max", ())]
+    wanted = [c for corner in piece.box or () for c in corner]
+    if len(got) != 6 or len(wanted) != 6:
+        out.append("a box could not be measured")
+    elif any(abs(g - w) > FROZEN_BOX_TOLERANCE for g, w in zip(got, wanted)):
+        out.append(f"box {got} against {wanted}")
+    return out
+
+
+def _unusable(feature: Feature) -> str | None:
+    """Why the B-rep the file gives after this base feature cannot stand for its bodies, or None."""
+    pieces = feature.frozen
+    held = {p.of for p in pieces}
+    if not pieces or held != set(feature.outputs):
+        return (
+            f"a base feature carries B-rep and no recipe, and the file's state after it holds "
+            f"{len(held & set(feature.outputs))} of its {len(feature.outputs)} body(ies)"
+        )
+    for piece in pieces:
+        if piece.refused or piece.step is None:
+            return f"its B-rep could not be written out: {piece.refused}"
+        if piece.unread_faces:
+            return (
+                f"cadmpeg could not read the surface of {piece.unread_faces} of the {piece.faces} faces "
+                "of a body this base feature holds, so an import of it would lack them"
+            )
+        if piece.area is None or piece.box is None:
+            return "cadmpeg could not measure a body this base feature holds, so an import is unchecked"
+    if len({p.body for p in pieces}) != len(pieces):
+        return (
+            f"one of its bodies is made of separate lumps that no later feature lets go ({len(pieces)} "
+            f"lumps for {len(held)} body(ies)), and SolidCraft holds each lump as a body"
+        )
+    return None
 
 
 @register("Base Feature")
 @definition("base_feature")
 def map_base_feature(feature: Feature, ctx: Context) -> list[str]:
-    """Refuse a base feature in its own words, so its bodies come from the original.
+    """Insert the B-rep a Fusion base feature holds, at its place in the timeline.
 
-    Fusion's base feature is where direct modelling lives: it carries finished B-rep and no history,
-    so there is no recipe to replay — `corpus-10` is one of these and nothing else, three
-    bodies with no timeline behind them. The fallback import was always the only possible outcome and
-    already was what happened; this only replaces "no mapper for Base Feature" with the reason.
+    Fusion's base feature is where direct modelling lives: finished B-rep and no history. It is
+    frozen in Fusion too, so the same B-rep at the same place in the timeline is what Fusion has, and
+    the later features build on it. It comes from the file's state right after the feature
+    (`FrozenPiece`), never from the design's final bodies, one import per lump, and each import is
+    checked against what the file's own B-rep measures: area, volume, faces and box.
+
+    SolidCraft puts an import in a component of its own; its body is moved to the component the
+    feature belongs to, where Fusion has it and where the later features look for it.
     """
-    raise Unsupported(
-        f"a base feature carries B-rep and no recipe, so its {len(feature.outputs)} body(ies) come "
-        "from the original"
-    )
+    refusal = _unusable(feature)
+    if refusal is not None:
+        raise Unsupported(refusal)
+    for number, piece in enumerate(feature.frozen, start=1):
+        name = feature.name if len(feature.frozen) == 1 else f"{feature.name} ({number})"
+        made = ctx.engine.execute("file.insert_step", {"path": str(piece.step), "name": name, "link": False})
+        names = list(made.get("created_bodies") or [])
+        if len(names) != 1:
+            raise Unsupported(f"SolidCraft made {len(names)} bodies of one lump of this base feature")
+        (reading,) = ctx.engine.body_readings(names)
+        differences = _differences(piece, reading)
+        if differences:
+            raise Unsupported(f"the imported body is not the file's: {'; '.join(differences)}")
+        ctx.engine.execute(
+            "component.move_bodies", {"bodies": names, "component": ctx.active_component or ROOT}
+        )
+        ctx.body_names[piece.body] = names[0]
+    ctx.orphan_bodies = ()
+    said = f"{len(feature.frozen)} body(ies) imported as the file has them right after this feature"
+    lumps = len(feature.frozen) - len(feature.outputs)
+    if lumps:
+        said += f": {lumps} of them are lumps of one Fusion body that a later feature lets go"
+    return [said]
 
 
 @register("Lienzo")

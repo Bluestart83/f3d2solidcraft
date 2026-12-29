@@ -9,6 +9,7 @@ from pathlib import Path
 
 from f3d2solidcraft.model import Design, Parameter
 from f3d2solidcraft.reader.cadir import CadirParts, _foreign, dump_cadir, parse_cadir
+from f3d2solidcraft.reader.freeze import freeze_base_features
 from f3d2solidcraft.reader.fusion import read_fusion
 from f3d2solidcraft.reader.locale import LABELS, normalize_labels
 
@@ -74,6 +75,7 @@ def read_design(f3d: Path, cadmpeg: Path, workdir: Path) -> Design:
     finally:
         if decodable != f3d:
             decodable.unlink(missing_ok=True)
+    cad.features = freeze_base_features(cad.features, cadmpeg, workdir)
     substituted = {LABELS[es]: es for es in counts}
     if cad.not_features:
         warnings.append(

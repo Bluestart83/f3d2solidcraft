@@ -1122,6 +1122,98 @@ def _stored(v: dict, meshes: dict[str, dict]) -> dict:
     return {"definition": "native", "kind": f"stored:{origin or 'unknown'}"}
 
 
+# The records a lump's topology leans on, wherever they sit: gathered by what refers to them.
+_CARRIERS = ("edges", "vertices", "points", "surfaces", "curves", "pcurves")
+_PROCEDURES = {"procedural_surfaces": "surface", "procedural_curves": "curve"}
+
+
+def _strings(value: object) -> list[str]:
+    """Every string a record holds, at any depth: among them, the ids it refers to."""
+    if isinstance(value, str):
+        return [value]
+    if isinstance(value, dict):
+        value = list(value.values())
+    return [s for v in value for s in _strings(v)] if isinstance(value, list) else []
+
+
+def _lump_document(doc: dict, state: dict, region: str) -> dict:
+    """A CADIR 11 document holding one lump of a state and nothing else, for cadmpeg to write or measure."""
+    kept: dict[str, dict[str, dict]] = {arena: {} for arena in _ARENAS.values()}
+    kept["regions"][region] = state["regions"][region]
+    body = state["regions"][region]["body"]
+    kept["bodies"][body] = state["bodies"][body]
+    for arena, parent, above in (
+        ("shells", "region", "regions"),
+        ("faces", "shell", "shells"),
+        ("loops", "face", "faces"),
+        ("coedges", "owner_loop", "loops"),
+    ):
+        kept[arena] = {i: r for i, r in state[arena].items() if r.get(parent) in kept[above]}
+    procedures = {
+        r[carrier]: (arena, i)
+        for arena, carrier in _PROCEDURES.items()
+        for i, r in state[arena].items()
+        if isinstance(r.get(carrier), str)
+    }
+    pending = [r for arena in ("faces", "loops", "coedges") for r in kept[arena].values()]
+    while pending:
+        for ident in _strings(pending.pop()):
+            found = [(arena, ident) for arena in _CARRIERS if ident in state[arena]]
+            if found and ident in procedures:
+                found.append(procedures[ident])
+            for arena, i in found:
+                if i not in kept[arena]:
+                    kept[arena][i] = state[arena][i]
+                    pending.append(state[arena][i])
+    root = next((d for d in _list(_dict(doc.get("model")).get("product_definitions")) if _dict(d)), {})
+    empty = {k: {a: [] for a in _dict(doc.get(k))} for k in ("geometry", "model", "design")}
+    return {
+        **doc,
+        "geometry": {**empty["geometry"], **{a: list(r.values()) for a, r in kept.items()}},
+        "model": {
+            **empty["model"],
+            "product_definitions": [{**root, "bodies": [body], "occurrences": [], "instance_bodies": []}],
+        },
+        "design": empty["design"],
+        "native": {},
+    }
+
+
+def _frozen(doc: dict, bodies: list[str], state: dict, later: list[dict]) -> list[dict]:
+    """The lumps of a base feature's bodies in the state right after it, each with its own document.
+
+    A Fusion body can hold several separate lumps, and the first feature that changes it lets them go
+    as bodies of their own. The kernel keeps a face's id for as long as the face lives, so the body a
+    lump ends up as is the one its faces lie on in the first later state where they left.
+    """
+    faces: dict[str, list[str]] = {}
+    for face, record in state["faces"].items():
+        faces.setdefault(_dict(state["shells"].get(record.get("shell"))).get("region"), []).append(face)
+    pieces = []
+    for region, record in state["regions"].items():
+        body = record.get("body")
+        if body not in bodies or region not in faces:
+            continue
+        goes_by, standing = body, state["bodies"]
+        for after in later:
+            owners = {_body_of_face(after, f) for f in faces[region] if f in after["faces"]}
+            if owners != {body}:
+                # Only a body that starts there: one already standing took the lump in, as a join does.
+                left = owners - {body, None} - set(standing)
+                goes_by = left.pop() if len(owners) == len(left) == 1 else body
+                break
+            standing = after["bodies"]
+        pieces.append(
+            {
+                "of": body,
+                "body": goes_by,
+                "faces": len(faces[region]),
+                "document": _lump_document(doc, state, region),
+            }
+        )
+    return pieces
+
+
 def _root_meshes(model: dict, root: object) -> dict[str, dict]:
     """The tessellations the root definition holds, by id, as vertices and triangles in millimetres.
 
@@ -1135,7 +1227,11 @@ def _root_meshes(model: dict, root: object) -> dict[str, dict]:
             continue
         mesh = _dict(t.get("mesh"))
         vertices = [_vec(p) for p in _list(mesh.get("vertices"))]
-        triangles = [_list(_dict(tri).get("corners")) for tri in _list(mesh.get("triangles"))]
+        # A plain list gives each triangle as its three corners; a shaded one, as a record holding them.
+        triangles = [
+            tri if isinstance(tri, list) else _list(_dict(tri).get("corners"))
+            for tri in _list(mesh.get("triangles"))
+        ]
         if not vertices or not triangles or not all(vertices):
             continue
         if any(
@@ -2056,6 +2152,14 @@ def translate(doc: dict) -> dict:
                 for b in after["bodies"]
                 if old.get(b) != new[b] and _dict(after["bodies"][b]).get("kind") != "wire"
             ]
+            if record["definition"].get("definition") == "base_feature":
+                # A body with no face (a T-spline cage, which the file holds from the start whichever
+                # feature makes it) is none of this feature's, unless its own list names it.
+                named = record["definition"]["bodies"]["value"]["bodies"]
+                faced = {_body_of_face(after, face) for face in after["faces"]}
+                record["outputs"] = [b for b in record["outputs"] if b in named or b in faced]
+                later = [s for i in order[ordinal + 1 :] if (s := states.at(i)) is not None]
+                record["definition"]["frozen"] = _frozen(doc, record["outputs"], after, later)
             if record["definition"].get("definition") == "revolve" and len(record["outputs"]) == 1:
                 record["definition"]["output_shape"] = _body_shape(after, record["outputs"][0])
             if record["definition"].get("definition") == "pattern" and _dict(

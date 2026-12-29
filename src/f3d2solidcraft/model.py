@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from pathlib import Path
 
 Vec3 = tuple[float, float, float]
 
@@ -654,6 +655,29 @@ class Mesh:
 
 
 @dataclass(frozen=True)
+class FrozenPiece:
+    """One lump of a body a Fusion base feature holds, as it stands right after that feature.
+
+    A base feature is frozen in Fusion too: finished B-rep and no recipe. The B-rep is the file's own
+    state after the feature, never the design's final bodies. `reader.freeze` writes `document` as
+    STEP and reads what the file's B-rep measures, which the import is checked against.
+    """
+
+    of: str  # the base feature's body
+    # The body the lump goes by from the first feature that takes it apart from the rest; `of` for one
+    # that stays. A body of several lumps is one body in Fusion and as many in SolidCraft.
+    body: str
+    faces: int
+    document: dict = field(default_factory=dict, repr=False, compare=False)  # its B-rep alone, CADIR 11
+    step: Path | None = None
+    unread_faces: int = 0  # faces whose surface cadmpeg could not read: the STEP lacks them
+    area: float | None = None  # mm2
+    volume: float | None = None  # mm3; None for an open body
+    box: tuple[Vec3, Vec3] | None = None
+    refused: str = ""  # why there is no STEP or no measure of it
+
+
+@dataclass(frozen=True)
 class Feature:
     ordinal: int
     name: str
@@ -694,6 +718,7 @@ class Feature:
     sweep: Sweep | None = None
     primitive: dict | None = None
     meshes: tuple[Mesh, ...] = ()  # a mesh base feature: the meshes it holds
+    frozen: tuple[FrozenPiece, ...] = ()  # a base feature: the B-rep it holds, lump by lump
     parameters: tuple[str, ...] = ()
     # The object id of the timeline item that places this feature, read off the end of its cadmpeg
     # id (`…:Extrude3:1234`). It is what pairs the feature with the record ezf3d reads its parameters

@@ -1067,6 +1067,14 @@ def test_a_mesh_base_feature_carries_the_triangles_of_its_tessellation():
     assert f.definition_kind == "mesh_base_feature"
     ((vertices, triangles),) = [(m.vertices, m.triangles) for m in f.meshes]
     assert vertices[1] == (6.0, 0.0, 0.0) and triangles[3] == (1, 2, 3)
+    # a plain list gives each triangle as its three corners, with no record around them
+    plain = _mesh_document()
+    plain["model"]["tessellations"][0]["mesh"] = {
+        "kind": "list",
+        "vertices": TETRA[0],
+        "triangles": TETRA[1],
+    }
+    assert parse_cadir(plain).features[0].meshes == f.meshes
     # a mesh held by another component's definition would need its placement: not read
     assert parse_cadir(_mesh_document(of="f3d:model:product-definition#other")).features[0].meshes == ()
 

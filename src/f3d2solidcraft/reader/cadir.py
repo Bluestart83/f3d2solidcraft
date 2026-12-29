@@ -21,6 +21,7 @@ from f3d2solidcraft.model import (
     FaceMotion,
     Feature,
     Frame,
+    FrozenPiece,
     Loft,
     LoftSection,
     Mesh,
@@ -1309,6 +1310,7 @@ def parse_records(data: dict) -> CadirParts:
                 sweep=_sweep(defn) if kind == "sweep" else None,
                 primitive=_dict(defn.get("solid")) if kind == "primitive" else None,
                 meshes=_meshes(defn) if kind == "mesh_base_feature" else (),
+                frozen=tuple(FrozenPiece(**piece) for piece in defn.get("frozen") or ()),
                 item=_item_of(f.get("id")),
             )
         )
