@@ -181,6 +181,8 @@ def test_the_same_shape_split_into_other_faces_is_told_apart():
     after, split = [parametric.truth(_box(10.5))], [parametric.truth(_box(10.5, faces=8))]
     result, detail = parametric.judge((start, after), (start, split), [(0, 0)])
     assert result == parametric.SAME_SPLIT and "faces +2 for +0" in detail
+    resplit = [parametric.truth(_box(10.0, faces=5))]
+    assert parametric.judge((start, resplit), (start, start), [(0, 0)])[0] == parametric.INERT
 
 
 def test_a_free_sketch_that_places_the_same_matter_elsewhere_is_told_apart(tools, tmp_path):

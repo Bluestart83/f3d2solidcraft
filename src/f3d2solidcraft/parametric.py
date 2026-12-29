@@ -386,8 +386,9 @@ def judge(
         said += [f"{c0[j]['name']}: {phrase}" for phrase in _apart(there, here, volume)]
     if not said:
         return (SAME if moved_there and moved_here else INERT if not moved_there else NO_EFFECT), ""
-    if moved_here and all(": faces " in phrase for phrase in said):
-        return SAME_SPLIT, "; ".join(said[:4])
+    if all(": faces " in phrase for phrase in said):
+        # No matter moves on either side where only Fusion splits its faces anew.
+        return (SAME_SPLIT if moved_here else INERT), "; ".join(said[:4])
     return (DIFFERENT if moved_here else NO_EFFECT), "; ".join(said[:4])
 
 
