@@ -291,13 +291,25 @@ def _marks(e: SketchEntity) -> _Marks | None:
     return None
 
 
-def _same(a: _Marks, b: _Marks) -> bool:
+def _same(wanted: _Marks, seen: _Marks) -> bool:
+    """Whether a source is seen as the wanted curve.
+
+    An arc seen edge on is a line, and its middle is then on that line and not halfway along it.
+    """
+
     def near(p: _Flat, q: _Flat) -> bool:
         return math.dist(p, q) <= SOURCE_TOLERANCE
 
-    if (a.ends is None) != (b.ends is None) or not near(a.middle, b.middle):
+    if wanted.ends is None or seen.ends is None:
+        round_ = wanted.ends is None and seen.ends is None and near(wanted.middle, seen.middle)
+        return round_ and abs(wanted.radius - seen.radius) <= SOURCE_TOLERANCE
+    (a0, a1), (b0, b1) = wanted.ends, seen.ends
+    if not ((near(a0, b0) and near(a1, b1)) or (near(a0, b1) and near(a1, b0))):
         return False
-    if a.ends is None or b.ends is None:
-        return abs(a.radius - b.radius) <= SOURCE_TOLERANCE
-    (a0, a1), (b0, b1) = a.ends, b.ends
-    return (near(a0, b0) and near(a1, b1)) or (near(a0, b1) and near(a1, b0))
+    if not near(wanted.middle, ((a0[0] + a1[0]) / 2, (a0[1] + a1[1]) / 2)):
+        return near(wanted.middle, seen.middle)
+    run = math.dist(a0, a1)
+    along = [(b - a) / run for a, b in zip(a0, a1)]
+    out = [b - a for a, b in zip(a0, seen.middle)]
+    off = abs(out[0] * along[1] - out[1] * along[0])
+    return off <= SOURCE_TOLERANCE and 0.0 < out[0] * along[0] + out[1] * along[1] < run

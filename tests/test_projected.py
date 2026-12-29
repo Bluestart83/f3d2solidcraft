@@ -263,3 +263,21 @@ def test_a_face_that_gives_more_than_the_file_has_is_linked_edge_by_edge(tools):
         told = eng.query("sketch.inspect", {"sketch": "s"})
         assert [link["source"]["type"] for link in told["links"]] == ["edge"] * 3
         assert len(told["curves"]) == 3 and len(ctx.curve_ids) == 3
+
+
+def test_a_corner_seen_edge_on_is_the_line_it_projects_to(tools):
+    """The top arc of a rounded corner, in a sketch on the side: a line that the arc's middle does not halve."""
+    with Engine(tools.solidcraft_cli) as eng:
+        eng.new_design()
+        eng.execute("parameters.add", {"name": "W", "expression": "20 mm"})
+        eng.execute("solid.box", {"length": "W", "width": 10, "height": 5, "corner": [0, 0, 0]})
+        eng.execute("solid.fillet", {"edges": [[20, 0, 2.5]], "radius": "3 mm"})
+        side = Frame(origin=(0.0, -1.0, 0.0), normal=(0.0, -1.0, 0.0), u_axis=(1.0, 0.0, 0.0))
+        seen = _line("p", (17, 5), (20, 5), derived=True)
+        ctx, warnings = _built(
+            eng, dataclasses.replace(_sketch("s", 0.0, (seen,)), frame=side), bodies=["Body1"]
+        )
+        _grow(eng, 24)
+        ends = _curve(eng, ctx, "s", "p")
+        assert sorted([ends["start_at"][0], ends["end_at"][0]]) == pytest.approx([21, 24])
+    assert not [w for w in warnings if "do not follow" in w]
