@@ -4,6 +4,8 @@ Each case is a small sketch drawn from synthetic records; what is checked is whe
 the parameter has changed, not only that the engine took the command.
 """
 
+import math
+
 import pytest
 
 from f3d2solidcraft.engine import Engine
@@ -211,3 +213,27 @@ def test_several_curves_made_equal_change_together(tools):
         {"d1": 3.5},
     )
     assert [drawn[n]["radius"] for n in "abc"] == pytest.approx([3.5] * 3)
+
+
+@pytest.mark.parametrize("turn", [math.pi / 2, math.pi])
+def test_an_outline_through_an_arc_of_an_ellipse_stays_closed_when_it_moves(tools, turn):
+    """The engine joins the lines it draws and not the conics: the arc's ends are joined to theirs."""
+    arc = {"center": _uv((0, 0)), "major": [1.0, 0.0], "radii": [10.0, 6.0], "range": [0.0, turn]}
+    end = (10 * math.cos(turn), 6 * math.sin(turn))
+    entities = [
+        SketchEntity("arc", "ellipse", False, arc),
+        _line("a", (10, 0), (10, -8)),
+        _line("b", (10, -8), (end[0], -8)),
+        _line("c", (end[0], -8), end),
+        _point("p", (10, 0)),
+        _point("q", (10, -8)),
+    ]
+    constraints = [_held("vertical", entity=n) for n in "ac"] + [
+        _held("fixed", entity="b"),
+        _held("horizontal", entity="b"),
+    ]
+    drawn, _, _ = _changed(
+        tools, entities, constraints, [_distance("d1", "p", "q")], {"d1": 8.0}, {"d1": 9.0}
+    )
+    assert drawn["a"]["start_at"] == pytest.approx([10, 1])
+    assert drawn["arc"]["start_at"] == pytest.approx([10, 1])

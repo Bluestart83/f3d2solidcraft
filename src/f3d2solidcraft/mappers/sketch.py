@@ -532,6 +532,33 @@ def _engine_points(ctx: Context, sketch: Sketch) -> list[_Point]:
     return points
 
 
+def _join_free_ends(
+    ctx: Context, name: str, drawable: list[SketchEntity], points: list[_Point]
+) -> list[_Point]:
+    """Join the ends of the conics and splines to the points they meet, and give those ends.
+
+    The engine joins the lines and arcs it draws to what is already there, and not these: left apart, an
+    outline that runs through one opens as soon as the rest of it moves.
+    """
+    own = {cid for e in drawable if e.kind not in ("line", "circle", "arc") for cid in ctx.curve_ids[e.id]}
+    if not own:
+        return []
+    out: list[_Point] = []
+    for curve in ctx.engine.query("sketch.inspect", {"sketch": name})["curves"]:
+        if curve["id"] not in own:
+            continue
+        for end in ("start", "end"):
+            point, at = curve.get(end), curve.get(f"{end}_at")
+            if not point or not at:
+                continue
+            met = _point_at(points + out, tuple(at))
+            if met is None:
+                out.append((point, tuple(at)))
+            elif met.id != point:
+                _constrain(ctx, "coincident", "sketch.constraint.coincident", {"a": point, "b": met.id})
+    return out
+
+
 def _named_points(sketch: Sketch) -> list[SketchEntity]:
     """The point entities a constraint or a dimension of this sketch names, in the file's order."""
     named: set[str] = set()
@@ -1297,6 +1324,7 @@ def build_sketch(sketch: Sketch, name: str | None, ctx: Context) -> list[str]:
         warnings.append(f"text {text['text']!r} drawn live in {text['font']}, {text['height']}")
     warnings += _fix_derived(ctx, [e for e in drawable if e.id not in linked])
     points = _engine_points(ctx, sketch)
+    points += _join_free_ends(ctx, created["name"], drawable, points)
     points += _draw_points(ctx, sketch, points)
     for c in sketch.constraints:
         if c.kind in ("horizontal", "vertical"):
