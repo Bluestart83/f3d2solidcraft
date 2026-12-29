@@ -97,6 +97,8 @@ def _profile_point(ctx: Context, rev, frame: Frame) -> Vec3:
             polygon = profile_polygon(sketch, rev.regions[0][0])
         elif rev.trimmed_boundaries and rev.trimmed_boundaries[0]:
             polygon = boundary_polygon(sketch, rev.trimmed_boundaries[0])
+        elif rev.fusion_picks and rev.fusion_picks[0].rings:
+            polygon = list(rev.fusion_picks[0].rings[0])
         elif sketch.profiles:
             polygon = profile_polygon(sketch, 0)
         else:
@@ -146,7 +148,7 @@ def map_revolve(feature: Feature, ctx: Context) -> tuple[str, list[str]] | list[
         )
     if not rev.solid:
         raise Unsupported("this revolve makes a surface, not a solid")
-    if rev.profile_kind not in ("sketch", "sketch_regions"):
+    if rev.profile_kind not in ("sketch", "sketch_regions") and not rev.fusion_picks:
         raise Unsupported(f"revolve profile kind {rev.profile_kind}")
     if rev.sketch is None:
         raise Unsupported("the file names no sketch for this revolve's profile")
@@ -167,7 +169,7 @@ def map_revolve(feature: Feature, ctx: Context) -> tuple[str, list[str]] | list[
         axis, sign = named
     else:
         axis, sign = _free_axis(ctx, rev, frame)
-    if rev.sketch in ctx.partial_sketches:
+    if rev.sketch in ctx.partial_sketches and not rev.fusion_picks:
         # Same reason as an extrude's (spec section 87): the sketch is in the design but short an
         # entity this converter cannot draw, so turning it would turn a profile Fusion did not have.
         raise Unsupported("its sketch is missing an entity this converter cannot draw")
@@ -188,7 +190,15 @@ def map_revolve(feature: Feature, ctx: Context) -> tuple[str, list[str]] | list[
     # reported exact. They are measured against the original as an extrude's are: `inferred`.
     profiles: object = "all"
     inferred = False
-    if rev.profile_kind == "sketch_regions":
+    if rev.fusion_picks:
+        from f3d2solidcraft.mappers.picks import selections
+
+        taken = selections(ctx, rev.fusion_picks)
+        if len(taken) != 1 or taken[0].sketch is None:
+            raise Unsupported(f"it turns {' and '.join(s.said for s in taken)}, and one sketch is read")
+        profiles = taken[0].params["profiles"]
+        warnings.append(f"its profile is Fusion's own: {taken[0].said}")
+    elif rev.profile_kind == "sketch_regions":
         sketch = ctx.design.sketches[rev.sketch]
         profiles, warnings = declared_regions(
             ctx, "revolve", rev, sketch, engine_profiles(ctx, sketch_name), warnings

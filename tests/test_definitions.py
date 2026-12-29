@@ -1,0 +1,377 @@
+"""What Fusion states of the features the file leaves opaque, laid over the file and built.
+
+Synthetic records: a design of a few squares, and the sidecar `scripts/fusion_definitions.py` would
+write for it.
+"""
+
+import dataclasses
+import json
+import math
+
+import pytest
+
+from f3d2solidcraft import definitions
+from f3d2solidcraft.engine import Engine
+from f3d2solidcraft.mappers import Context, Unsupported
+from f3d2solidcraft.mappers.extrude import map_extrude
+from f3d2solidcraft.mappers.loft import map_loft
+from f3d2solidcraft.mappers.revolve import map_revolve
+from f3d2solidcraft.mappers.sketch import build_sketch
+from f3d2solidcraft.model import (
+    BoundaryUse,
+    Design,
+    Extrude,
+    Feature,
+    Frame,
+    Loft,
+    LoftSection,
+    RegionPick,
+    Sketch,
+    SketchEntity,
+)
+
+FRAME = Frame((0.0, 0.0, 0.0), (0.0, 0.0, 1.0), (1.0, 0.0, 0.0))
+
+
+def _square(name, x, y, side) -> list[SketchEntity]:
+    corners = [(x, y), (x + side, y), (x + side, y + side), (x, y + side)]
+    return [
+        SketchEntity(f"{name}{i}", "line", False, {"start": dict(zip("uv", a)), "end": dict(zip("uv", b))})
+        for i, (a, b) in enumerate(zip(corners, corners[1:] + corners[:1]))
+    ]
+
+
+def _sketch(sid, *entities, z=0.0) -> Sketch:
+    frame = dataclasses.replace(FRAME, origin=(0.0, 0.0, z))
+    return Sketch(id=sid, frame=frame, entities=tuple(entities), profiles=(), constraints=())
+
+
+def _feature(ordinal, name, kind, outputs=(), **more) -> Feature:
+    return Feature(ordinal, name, kind.title(), kind, False, tuple(outputs), **more)
+
+
+def _item(index, name, kind) -> dict:
+    return {"index": index, "name": name, "type": kind}
+
+
+def _region(index, x, y, side) -> dict:
+    corners = [[x, y], [x + side, y], [x + side, y + side], [x, y + side]]
+    curves = [{"points": [a, b]} for a, b in zip(corners, corners[1:] + corners[:1])]
+    return {
+        "kind": "region",
+        "sketch": {"index": index},
+        "area": side * side,
+        "loops": [{"outer": True, "curves": curves}],
+    }
+
+
+def _plane(index, name, z=0.0, texts=()) -> dict:
+    return {
+        "index": index,
+        "name": name,
+        "origin": [0.0, 0.0, z],
+        "x": [1.0, 0.0, 0.0],
+        "y": [0.0, 1.0, 0.0],
+        "texts": list(texts),
+    }
+
+
+def _distance(value, parameter=None) -> dict:
+    amount = {"expression": f"{value} mm", "value": value, "parameter": parameter}
+    return {"kind": "distance", "distance": amount}
+
+
+def _extrude(**more) -> Extrude:
+    fields = {
+        "profile_kind": "sketch",
+        "sketch": "a",
+        "profiles": (),
+        "op": "new_body",
+        "reversed": False,
+        "extent_kind": "one_sided",
+        "length_mm": 5.0,
+        "termination": "blind",
+    }
+    return Extrude(**{**fields, **more})
+
+
+def _design(extrude=None, sketches=None, kind="extrude", outputs=("b",)) -> Design:
+    sketches = sketches or [_sketch("a", *_square("a", 0, 0, 10), *_square("c", 20, 0, 6))]
+    features = [_feature(i, f"Sketch{i + 1}", "sketch", sketch=s.id) for i, s in enumerate(sketches)]
+    features.append(_feature(len(features), "Extrude1", kind, outputs, extrude=extrude))
+    return Design("", [], {s.id: s for s in sketches}, features, [])
+
+
+def _sidecar(record, sketches=1, **more) -> dict:
+    names = [f"Esquisse{i + 1}" for i in range(sketches)]
+    return {
+        "format": definitions.FORMAT,
+        "version": definitions.VERSION,
+        "timeline": [
+            *(_item(i, n, "Sketch") for i, n in enumerate(names)),
+            _item(sketches, "Extrusion1", more.pop("type", "ExtrudeFeature")),
+        ],
+        "sketches": more.pop("planes", None) or [_plane(i, n) for i, n in enumerate(names)],
+        "features": [
+            {
+                "index": sketches,
+                "kind": "extrude",
+                "operation": "new_body",
+                "start": {"kind": "profile_plane"},
+                "sides": [_distance(5.0)],
+                "tapers": [],
+                **record,
+            }
+        ],
+    }
+
+
+def _context(eng, design) -> Context:
+    ctx = Context(eng, design, {}, {}, {}, {}, {})
+    for f in design.features:
+        if f.sketch:
+            build_sketch(design.sketches[f.sketch], f.name, ctx)
+    return ctx
+
+
+def test_a_profile_the_file_leaves_opaque_is_the_region_fusion_names(tools, tmp_path):
+    design = definitions.overlay(_design(_extrude()), _sidecar({"profiles": [_region(0, 20, 0, 6)]}))
+    feature = design.features[-1]
+    assert feature.from_fusion == ("the 1 profile(s)",)
+    with Engine(tools.solidcraft_cli, [tmp_path]) as eng:
+        eng.new_design()
+        warnings = map_extrude(feature, _context(eng, design))
+        (body,) = eng.measure()["bodies"]
+    assert body["volume_mm3"] == pytest.approx(6 * 6 * 5)
+    assert "Fusion's own" in " ".join(warnings)
+
+
+def test_profiles_of_two_sketches_are_one_body(tools, tmp_path):
+    """Fusion takes profiles of several sketches in one extrude; the engine takes one sketch each."""
+    sketches = [_sketch("a", *_square("a", 0, 0, 10)), _sketch("d", *_square("d", 10, 0, 10))]
+    record = {"profiles": [_region(0, 0, 0, 10), _region(1, 10, 0, 10)]}
+    design = definitions.overlay(_design(_extrude(sketch=None), sketches), _sidecar(record, sketches=2))
+    with Engine(tools.solidcraft_cli, [tmp_path]) as eng:
+        eng.new_design()
+        ctx = _context(eng, design)
+        map_extrude(design.features[-1], ctx)
+        (body,) = eng.measure()["bodies"]
+        names = list(eng.timeline_names().values())
+    assert body["volume_mm3"] == pytest.approx(20 * 10 * 5)
+    assert ctx.body_names == {"b": body["name"]}
+    assert names[-2:] == ["Extrude1", "Extrude1 (2)"]
+
+
+def test_an_extrude_the_file_does_not_resolve_at_all_is_built_from_fusions_own(tools, tmp_path):
+    """No operation, no profile, no extent in the file: up to a vertex one way, 2 mm the other."""
+    vertex = {"type": "BRepVertex", "point": [0.0, 0.0, 7.0], "point_in_sketch": [0.0, 0.0, 7.0]}
+    sides = [{"kind": "to_entity", "offset": {"value": 0.0}, "entity": vertex}, _distance(2.0)]
+    record = {"profiles": [_region(0, 0, 0, 10)], "sides": sides, "solid": True}
+    design = definitions.overlay(_design(kind="native"), _sidecar(record))
+    with Engine(tools.solidcraft_cli, [tmp_path]) as eng:
+        eng.new_design()
+        map_extrude(design.features[-1], _context(eng, design))
+        (body,) = eng.measure()["bodies"]
+    assert (body["bbox"]["min"][2], body["bbox"]["max"][2]) == pytest.approx((-2.0, 7.0))
+
+
+@pytest.mark.parametrize(("value", "reach"), [(4.0, (0.0, 4.0)), (-4.0, (-4.0, 0.0))])
+def test_a_negative_distance_runs_against_the_normal(tools, tmp_path, value, reach):
+    record = {"profiles": [_region(0, 0, 0, 10)], "sides": [_distance(value)], "solid": True}
+    design = definitions.overlay(_design(kind="native"), _sidecar(record))
+    with Engine(tools.solidcraft_cli, [tmp_path]) as eng:
+        eng.new_design()
+        map_extrude(design.features[-1], _context(eng, design))
+        (body,) = eng.measure()["bodies"]
+    assert (body["bbox"]["min"][2], body["bbox"]["max"][2]) == pytest.approx(reach)
+
+
+def test_only_the_side_the_file_leaves_unread_is_filled():
+    ours = _extrude(
+        profile_kind="sketch_regions", extent_kind="two_sided", length_mm=0.0, second_termination="unread"
+    )
+    record = {"profiles": [], "sides": [_distance(0.0), {"kind": "through_all", "positive": False}]}
+    feature = definitions.overlay(_design(ours), _sidecar(record)).features[-1]
+    assert (feature.extrude.second_termination, feature.extrude.profile_kind) == (
+        "through_all",
+        "sketch_regions",
+    )
+    assert feature.from_fusion == ("where its second side stops (through all)",)
+
+
+def test_what_the_file_resolves_is_never_replaced():
+    ours = _extrude(profile_kind="sketch_regions", regions=((0, ()),))
+    design = _design(ours)
+    laid = definitions.overlay(design, _sidecar({"profiles": [_region(0, 20, 0, 6)]}))
+    assert laid.features == design.features and laid.warnings == []
+
+
+@pytest.mark.parametrize(
+    ("record", "why"),
+    [
+        ({"operation": "cut"}, "as a new_body, Fusion as a cut"),
+        ({"sides": [_distance(8.0)]}, "5.0 mm and Fusion 8.0 mm"),
+        ({"tapers": [{"value": 3.0}]}, "tapers"),
+        ({"profiles": [{**_region(0, 0, 0, 10), "sketch": {"index": 7}}]}, "the file has not"),
+    ],
+)
+def test_a_sidecar_that_disagrees_with_the_file_is_left_aside_and_said(record, why):
+    design = _design(_extrude())
+    laid = definitions.overlay(design, _sidecar({"profiles": [_region(0, 0, 0, 10)], **record}))
+    assert laid.features == design.features
+    (said,) = laid.warnings
+    assert "left as the file has it" in said and why in said
+
+
+def test_a_sketch_on_another_plane_than_the_files_gives_nothing():
+    design = _design(_extrude())
+    planes = [_plane(0, "Esquisse1", z=3.0)]
+    laid = definitions.overlay(design, _sidecar({"profiles": [_region(0, 0, 0, 10)]}, planes=planes))
+    assert laid.features == design.features and "does not lie on the file's plane" in laid.warnings[0]
+
+
+def test_a_region_no_engine_region_covers_is_refused(tools, tmp_path):
+    design = definitions.overlay(_design(_extrude()), _sidecar({"profiles": [_region(0, 0, 0, 9)]}))
+    with Engine(tools.solidcraft_cli, [tmp_path]) as eng:
+        eng.new_design()
+        with pytest.raises(Unsupported, match="covers 81"):
+            map_extrude(design.features[-1], _context(eng, design))
+
+
+def test_renamed_features_and_items_one_side_lacks_still_pair():
+    """The file keeps a sketch's first name, Fusion shows the user's; one list holds an item more."""
+    ours = [_feature(i, n, k) for i, (n, k) in enumerate([("Sketch1", "sketch"), ("Extrude1", "extrude")])]
+    theirs = [
+        _item(0, "outline", "Sketch"),
+        _item(1, "Extrusion1", "ExtrudeFeature"),
+        _item(2, "Extra note", "Snapshot"),
+    ]
+    assert definitions._pairs(ours, theirs) == {0: 0, 1: 1}
+    swapped = [_item(0, "Sketch1", "ExtrudeFeature"), _item(1, "Extrude1", "ExtrudeFeature")]
+    assert definitions._pairs(ours, swapped) == {1: 1}
+
+
+def test_a_revolve_the_file_does_not_resolve_turns_about_fusions_line(tools, tmp_path):
+    line = {"type": "SketchLine", "sketch": {"index": 0}, "line": [[0.0, 0.0, 0.0], [0.0, 9.0, 0.0]]}
+    sketch = _sketch("a", *_square("a", 2, 0, 3), *_square("c", 8, 0, 1))
+    record = {
+        "kind": "revolve",
+        "solid": True,
+        "profiles": [_region(0, 2, 0, 3)],
+        "axis": line,
+        "extent": {"kind": "angle", "angle": {"value": 360.0}},
+    }
+    sidecar = _sidecar(record, type="RevolveFeature")
+    design = definitions.overlay(_design(None, [sketch], kind="native"), sidecar)
+    with Engine(tools.solidcraft_cli, [tmp_path]) as eng:
+        eng.new_design()
+        map_revolve(design.features[-1], _context(eng, design))
+        (body,) = eng.measure()["bodies"]
+    assert body["volume_mm3"] == pytest.approx(math.pi * (5**2 - 2**2) * 3, rel=1e-6)
+
+
+def _text(content, **more) -> SketchEntity:
+    geometry = {"text": content, "font": "Arial", "height": 10.0, "height_param": None, "angle": 0.0}
+    return SketchEntity("t", "text", False, {**geometry, **more})
+
+
+def _text_record(content, box) -> dict:
+    layout = {"kind": "MultiLineTextDefinition", "horizontal": 0, "vertical": 0}
+    return {"text": content, "font": "Arial", "style": 0, "layout": layout, "outline_box": box}
+
+
+def test_a_text_stays_live_where_and_as_tall_as_fusion_draws_it(tools, tmp_path):
+    """Drawn as text, not as outlines: the extrude takes it by its link and follows its words."""
+    sketch = _sketch("a", _text("H"), *_square("a", -5, -5, 40))
+    # An Arial H is 0.7845 as wide as it is tall: Fusion's box says where and how tall.
+    box = [3.0, 4.0, 3.0 + 12 * 0.78445, 16.0]
+    record = {"profiles": [{"kind": "text", "sketch": {"index": 0}, "text": 0}]}
+    planes = [_plane(0, "Esquisse1", texts=[_text_record("H", box)])]
+    design = definitions.overlay(
+        _design(_extrude(profile_kind="native", sketch=None), [sketch]), _sidecar(record, planes=planes)
+    )
+    assert design.features[0].from_fusion == ("the place of 1 text(s)",)
+    with Engine(tools.solidcraft_cli, [tmp_path]) as eng:
+        eng.new_design()
+        ctx = _context(eng, design)
+        map_extrude(design.features[-1], ctx)
+        (body,) = eng.measure()["bodies"]
+        drawn = eng.query("sketch.inspect", {"sketch": "Sketch1"})
+        taken = eng.query("timeline.inspect", {"feature": "Extrude1"})["definition"]["profiles"]
+    low, high = body["bbox"]["min"], body["bbox"]["max"]
+    assert [low[0], low[1], high[0], high[1]] == pytest.approx(box, abs=0.02)
+    (link,) = [k for k in drawn["links"] if k["kind"] == "text"]
+    assert link["source"]["text"] == "H"
+    assert taken == {"type": "text_regions", "links": [link["id"]]}
+
+
+def test_a_font_that_draws_another_outline_is_said(tools, tmp_path):
+    sketch = _sketch("a", _text("H", box=(0.0, 0.0, 20.0, 10.0), layout="MultiLineTextDefinition"))
+    with Engine(tools.solidcraft_cli, [tmp_path]) as eng:
+        eng.new_design()
+        warnings = build_sketch(sketch, "S", Context(eng, _design(sketches=[sketch]), {}, {}, {}, {}, {}))
+    assert "another outline here than in Fusion" in " ".join(warnings)
+
+
+def test_a_text_fusion_was_not_asked_about_leaves_its_sketch_partial(tools, tmp_path):
+    sketch = _sketch("a", _text("H"), *_square("a", 0, 0, 10))
+    with Engine(tools.solidcraft_cli, [tmp_path]) as eng:
+        eng.new_design()
+        ctx = Context(eng, _design(sketches=[sketch]), {}, {}, {}, {}, {})
+        warnings = build_sketch(sketch, "S", ctx)
+    assert ctx.partial_sketches == {"a"} and "gives this text no place" in " ".join(warnings)
+
+
+def _nested_loft(section: LoftSection) -> tuple[Design, Feature]:
+    top = _sketch("t", *_square("t", 0, 0, 10), z=20.0)
+    nested = _sketch("n", *_square("o", 0, 0, 10), *_square("i", 2, 2, 6))
+    above = LoftSection("sketch", "t", (RegionPick("t", tuple(BoundaryUse(f"t{i}") for i in range(4))),))
+    loft = Loft((above, section), "none", 0, "new_body", False, True, False, False)
+    feature = _feature(2, "Loft1", "loft", ("b",), loft=loft)
+    sketches = [_feature(i, f"Sketch{i + 1}", "sketch", sketch=s) for i, s in enumerate(("t", "n"))]
+    return Design("", [], {"t": top, "n": nested}, [*sketches, feature], []), feature
+
+
+def test_a_loft_section_takes_the_regions_the_file_picks(tools, tmp_path):
+    """The ring between two outlines and the region inside it are one outline, with no hole."""
+
+    def ring(name):
+        return tuple(BoundaryUse(f"{name}{i}") for i in range(4))
+
+    picks = (RegionPick("n", ring("o"), (ring("i"),)), RegionPick("n", ring("i")))
+    design, feature = _nested_loft(LoftSection("sketch", "n", picks))
+    with Engine(tools.solidcraft_cli, [tmp_path]) as eng:
+        eng.new_design()
+        map_loft(feature, _context(eng, design))
+        (body,) = eng.measure()["bodies"]
+    assert body["volume_mm3"] == pytest.approx(10 * 10 * 20)
+
+
+def test_a_loft_section_of_unknown_regions_is_refused_not_assumed(tools, tmp_path):
+    design, feature = _nested_loft(LoftSection("sketch", "n"))
+    with Engine(tools.solidcraft_cli, [tmp_path]) as eng:
+        eng.new_design()
+        ctx = _context(eng, dataclasses.replace(design, features=design.features[:2]))
+        design.sketches["n"] = dataclasses.replace(design.sketches["n"], profiles=((),))
+        ctx.design = design
+        with pytest.raises(Unsupported, match="holds 2 regions"):
+            map_loft(feature, ctx)
+
+
+def test_the_sidecar_of_a_design_is_found_by_its_name_in_a_folder(tmp_path):
+    accented = tmp_path / "Pi\u00e8ce.definitions.json"
+    accented.write_text(json.dumps(_sidecar({})), encoding="utf-8")
+    # The disk may hold the letter as two code points and the design's own name as one.
+    assert definitions.find(tmp_path, tmp_path / "Pie\u0300ce.f3d") == accented
+    assert definitions.find(tmp_path, tmp_path / "other.f3d") is None
+    assert definitions.load(accented)["format"] == definitions.FORMAT
+    with pytest.raises(FileNotFoundError):
+        definitions.find(tmp_path / "absent.json", tmp_path / "other.f3d")
+
+
+@pytest.mark.parametrize("data", [{}, {"format": definitions.FORMAT, "version": 99}])
+def test_a_file_that_is_no_sidecar_is_refused(tmp_path, data):
+    path = tmp_path / "x.json"
+    path.write_text(json.dumps(data), encoding="utf-8")
+    with pytest.raises(ValueError, match=r"x\.json"):
+        definitions.load(path)

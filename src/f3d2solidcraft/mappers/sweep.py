@@ -6,6 +6,7 @@ from f3d2solidcraft.mappers import JOIN_TOUCHING, Context, Unsupported, definiti
 from f3d2solidcraft.mappers.components import placed_point
 from f3d2solidcraft.mappers.extrude import declared_regions, engine_profiles
 from f3d2solidcraft.mappers.outputs import name_outputs, no_target
+from f3d2solidcraft.mappers.picks import region_indexes
 from f3d2solidcraft.model import Feature, Sweep
 
 _OPERATIONS = {"new_body": "new", "join": "join", "cut": "cut", "intersect": "intersect"}
@@ -73,7 +74,7 @@ def map_sweep(feature: Feature, ctx: Context) -> list[str]:
         or min(abs(sweep.against), abs(sweep.against - 1.0)) > WHOLE_PATH_DUST
     ):
         raise Unsupported(f"this sweep runs {sweep.along} of its path along and {sweep.against} against it")
-    if sweep.profile_kind != "sketch_regions" or sweep.sketch is None:
+    if (sweep.profile_kind != "sketch_regions" and not sweep.fusion_picks) or sweep.sketch is None:
         raise Unsupported(f"sweep profile kind {sweep.profile_kind}")
     sketch_name = ctx.sketch_names.get(sweep.sketch)
     if sketch_name is None or sweep.sketch in ctx.partial_sketches:
@@ -84,7 +85,13 @@ def map_sweep(feature: Feature, ctx: Context) -> list[str]:
     if operation != "new" and not targets:
         raise no_target(ctx, operation)
     sketch = ctx.design.sketches[sweep.sketch]
-    profiles, warnings = declared_regions(ctx, "sweep", sweep, sketch, engine_profiles(ctx, sketch_name), [])
+    if sweep.fusion_picks:
+        profiles = region_indexes(ctx, list(sweep.fusion_picks), sketch_name)
+        warnings = [f"its profile is Fusion's own: {len(profiles)} region(s) of '{sketch_name}'"]
+    else:
+        profiles, warnings = declared_regions(
+            ctx, "sweep", sweep, sketch, engine_profiles(ctx, sketch_name), []
+        )
     params = {
         "sketch": sketch_name,
         "profiles": profiles,

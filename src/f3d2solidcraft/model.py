@@ -130,6 +130,24 @@ class Sketch:
 
 
 @dataclass(frozen=True)
+class FusionPick:
+    """One member of a profile as Fusion states it: a region of a sketch, a sketch text or a face.
+
+    A region is its area and its boundary drawn as polygons in the sketch's coordinates, the outer
+    ring first and then its holes; a text is the sketch entity it is; a face is a point on it and its
+    outward normal, in the coordinates of the component that holds it.
+    """
+
+    kind: str  # region | text | face
+    sketch: str | None = None
+    area: float = 0.0
+    rings: tuple[tuple[tuple[float, float], ...], ...] = ()
+    entity: str | None = None
+    point: Vec3 | None = None
+    normal: Vec3 | None = None
+
+
+@dataclass(frozen=True)
 class Extrude:
     profile_kind: str  # sketch_profiles | sketch_regions | sketch_selection | historical_faces | ...
     sketch: str | None
@@ -217,6 +235,8 @@ class Extrude:
     # The bodies a join, cut or intersect targets, as the file resolves them: a join of several
     # merges them all into one. Empty where the file names none (IR 10).
     target_bodies: tuple[str, ...] = ()
+    # What Fusion itself states of a profile the file leaves opaque (`definitions.overlay`).
+    fusion_picks: tuple[FusionPick, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -384,6 +404,8 @@ class LoftSection:
     value: str
     # The regions the section picks in that sketch, as `Extrude.region_picks` keeps them.
     region_picks: tuple[RegionPick, ...] = ()
+    # What Fusion itself states of a profile the file leaves opaque (`definitions.overlay`).
+    fusion_picks: tuple[FusionPick, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -504,6 +526,8 @@ class Revolve:
     # split them differently. What tells which regions an opaque profile turned.
     output_kinds: tuple[tuple[str, int], ...] | None = None
     output_cylinders: tuple[float, ...] = ()
+    # What Fusion itself states of a profile the file leaves opaque (`definitions.overlay`).
+    fusion_picks: tuple[FusionPick, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -652,6 +676,8 @@ class Sweep:
     trimmed_boundaries: tuple[tuple[TrimmedSegment, ...], ...] = ()
     trimmed_holes: tuple[tuple[tuple[TrimmedSegment, ...], ...], ...] = ()
     region_count: int = 0
+    # What Fusion itself states of a profile the file leaves opaque (`definitions.overlay`).
+    fusion_picks: tuple[FusionPick, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -752,6 +778,8 @@ class Feature:
     meshes: tuple[Mesh, ...] = ()  # a mesh base feature: the meshes it holds
     frozen: tuple[FrozenPiece, ...] = ()  # a base feature: the B-rep it holds, lump by lump
     parameters: tuple[str, ...] = ()
+    # The parts of this feature the file leaves unread and Fusion's own definition filled.
+    from_fusion: tuple[str, ...] = ()
     # The object id of the timeline item that places this feature, read off the end of its cadmpeg
     # id (`…:Extrude3:1234`). It is what pairs the feature with the record ezf3d reads its parameters
     # from: that record is the object right before the item. None for a feature of a merged `.f3z`

@@ -1,0 +1,553 @@
+"""Definitions Fusion itself states, laid over what the file leaves opaque.
+
+`scripts/fusion_definitions.py` asks the running Fusion app for a design's extrudes, revolves, lofts,
+sweeps, patterns and sketch texts and writes them as a sidecar JSON. `overlay` gives a `Design` those parts of
+them cadmpeg left opaque or unread, and nothing else: what the file resolves always stands, and it is
+what the sidecar is checked against first (the sketch, the operation, the sizes both state). Each part
+taken is recorded on its feature (`Feature.from_fusion`), so the report says where it came from.
+"""
+
+from __future__ import annotations
+
+import dataclasses
+import json
+import math
+import re
+import unicodedata
+from pathlib import Path
+
+from f3d2solidcraft.geometry import _cross
+from f3d2solidcraft.model import Design, Extrude, Feature, Frame, FusionPick, LoftSection, Revolve, Sketch
+
+FORMAT = "f3d2solidcraft.fusion-definitions"
+VERSION = 1
+SUFFIX = ".definitions.json"
+
+# How far apart two readings of one length may be, in mm: both state it to full precision.
+AGREEMENT = 1e-4
+# The profile kinds the reader gives a pick it could not resolve to regions.
+OPAQUE_PROFILES = frozenset({"native", "sketch", "sketch_selection", "unknown"})
+# Fusion's feature types by the definition kind they fill.
+_KINDS = {
+    "Sketch": "sketch",
+    "ExtrudeFeature": "extrude",
+    "RevolveFeature": "revolve",
+    "LoftFeature": "loft",
+    "SweepFeature": "sweep",
+    "CircularPatternFeature": "pattern",
+    "RectangularPatternFeature": "pattern",
+    "PathPatternFeature": "pattern",
+    "MirrorFeature": "pattern",
+}
+_SURFACES = {"plane": "plane", "cylinder": "cylinder", "sphere": "sphere"}
+
+
+class Mismatch(ValueError):
+    """The sidecar and the file do not state the same feature, so nothing is taken from it."""
+
+
+def _nfc(text: str) -> str:
+    return unicodedata.normalize("NFC", text)
+
+
+def find(path: Path, f3d: Path) -> Path | None:
+    """The sidecar of this design: the file named, or `<design>.definitions.json` in the folder."""
+    if path.is_dir():
+        wanted = _nfc(f3d.stem + SUFFIX)
+        return next((p for p in sorted(path.iterdir()) if _nfc(p.name) == wanted), None)
+    if not path.is_file():
+        raise FileNotFoundError(f"no definitions file or folder at {path}")
+    return path
+
+
+def load(path: Path) -> dict:
+    data = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(data, dict) or data.get("format") != FORMAT:
+        raise ValueError(f"{path} is not a definitions file written by scripts/fusion_definitions.py")
+    if data.get("version") != VERSION:
+        raise ValueError(f"{path} is version {data.get('version')}; this converter reads {VERSION}")
+    return data
+
+
+def _key(name: object) -> str:
+    """A feature's name as both readers can give it: a default label keeps only its number, since
+    Fusion translates the word (`Sketch10` in the file is `Esquisse10` in a French Fusion)."""
+    text = _nfc(str(name or ""))
+    default = re.fullmatch(r"[^\W\d_][^\d_]*?\s?(\d+)", text)
+    return f"#{default[1]}" if default else text
+
+
+def _likeness(feature: Feature, item: dict) -> float | None:
+    """How much a feature of the file and an item of Fusion's timeline look the same, None for not."""
+    kind, named = _KINDS.get(item.get("type")), feature.definition_kind
+    if kind != named and named in _KINDS.values():
+        return None
+    if kind is not None and named not in (kind, "native"):
+        return None
+    named_alike = _key(feature.name) == _key(item.get("name"))
+    named_same = _nfc(feature.name) == _nfc(str(item.get("name")))
+    return 1.0 + 2.0 * (kind == named) + 2.0 * named_alike + 1.0 * named_same
+
+
+def _pairs(features: list[Feature], timeline: list[dict]) -> dict[int, int]:
+    """The file's feature (its place in `features`) for each timeline index Fusion gives.
+
+    The two lists are the same timeline in the same order, but for items only one of them counts. So
+    they are aligned in order, by the pairs that look most alike: a type both give, and the name,
+    which alone would not do, as the file keeps the name a feature was made with and Fusion shows the
+    one the user gave it.
+    """
+    # best[i][j]: the likeness of the best alignment of the features from i with the items from j.
+    best = [[0.0] * (len(timeline) + 1) for _ in range(len(features) + 1)]
+    for i in range(len(features) - 1, -1, -1):
+        for j in range(len(timeline) - 1, -1, -1):
+            like = _likeness(features[i], timeline[j])
+            paired = -1.0 if like is None else like + best[i + 1][j + 1]
+            best[i][j] = max(paired, best[i + 1][j], best[i][j + 1])
+    found, i, j = {}, 0, 0
+    while i < len(features) and j < len(timeline):
+        like = _likeness(features[i], timeline[j])
+        if like is not None and best[i][j] == like + best[i + 1][j + 1]:
+            found[timeline[j]["index"]] = i
+            i, j = i + 1, j + 1
+        elif best[i][j] == best[i + 1][j]:
+            i += 1
+        else:
+            j += 1
+    return found
+
+
+def _same_plane(sketch: Sketch, record: dict) -> bool:
+    """Whether Fusion's sketch has the file's origin and axes, so its coordinates are the file's."""
+    frame = sketch.frame
+    if frame is None or not all(record.get(k) for k in ("origin", "x", "y")):
+        return False
+    y = _cross(frame.normal, frame.u_axis)
+    return (
+        math.dist(frame.origin, record["origin"]) <= AGREEMENT
+        and math.dist(frame.u_axis, record["x"]) <= AGREEMENT
+        and math.dist(y, record["y"]) <= AGREEMENT
+    )
+
+
+class _Overlay:
+    def __init__(self, design: Design, data: dict) -> None:
+        self.design = design
+        self.data = data
+        self.sketches = dict(design.sketches)
+        self.features = list(design.features)
+        self.warnings: list[str] = []
+        self.at = _pairs(self.features, data.get("timeline") or [])
+        self.sketch_of: dict[int, str] = {}  # Fusion's timeline index -> the file's sketch id
+        self.texts: dict[tuple[int, int], str] = {}  # (sketch index, text index) -> the file's entity id
+
+    # --- sketches and their texts
+
+    def sketch(self, record: dict) -> None:
+        place = self.at.get(record["index"])
+        sid = self.features[place].sketch if place is not None else None
+        if sid not in self.sketches:
+            return
+        if not _same_plane(self.sketches[sid], record):
+            self.warnings.append(
+                f"definitions: sketch {record.get('name')} does not lie on the file's plane, so nothing "
+                "that uses it is taken from Fusion"
+            )
+            return
+        self.sketch_of[record["index"]] = sid
+        sketch = self.sketches[sid]
+        ours = [e for e in sketch.entities if e.kind == "text"]
+        placed = {}
+        for number, text in enumerate(record.get("texts") or []):
+            same = [
+                e
+                for e in ours
+                if e.id not in placed
+                and _nfc(str(e.geometry.get("text"))) == _nfc(str(text.get("text")))
+                and text.get("outline_box")
+            ]
+            if not same:
+                continue
+            entity = same[0]
+            self.texts[record["index"], number] = entity.id
+            placed[entity.id] = dataclasses.replace(entity, geometry=_text(entity.geometry, text))
+        if placed:
+            entities = tuple(placed.get(e.id, e) for e in sketch.entities)
+            self.sketches[sid] = dataclasses.replace(sketch, entities=entities)
+            said = f"the place of {len(placed)} text(s)"
+            self.features[place] = dataclasses.replace(self.features[place], from_fusion=(said,))
+
+    # --- profiles
+
+    def picks(self, profiles: list[dict]) -> tuple[FusionPick, ...]:
+        if not profiles:
+            raise Mismatch("Fusion gives it no profile")
+        return tuple(self._pick(p) for p in profiles)
+
+    def _pick(self, profile: dict) -> FusionPick:
+        kind = profile.get("kind")
+        if kind == "face":
+            surface = profile.get("surface") or {}
+            if surface.get("kind") != "plane" or not profile.get("point"):
+                raise Mismatch("one of its profiles is a face that is not planar")
+            return FusionPick(
+                "face", point=tuple(profile["point"]), normal=tuple(surface.get("normal") or (0.0, 0.0, 1.0))
+            )
+        index = (profile.get("sketch") or {}).get("index")
+        sid = self.sketch_of.get(index)
+        if sid is None:
+            raise Mismatch(f"one of its profiles is in {profile.get('sketch')}, which the file has not")
+        if kind == "text":
+            entity = self.texts.get((index, profile.get("text")))
+            if entity is None:
+                raise Mismatch("one of its profiles is a sketch text the file has not")
+            return FusionPick("text", sketch=sid, entity=entity)
+        if kind != "region":
+            raise Mismatch(f"one of its profiles is a {kind}")
+        loops = sorted(profile.get("loops") or [], key=lambda loop: loop.get("outer") is not True)
+        rings = tuple(_chain([c.get("points") for c in loop.get("curves") or []]) for loop in loops)
+        if not rings or not profile.get("area"):
+            raise Mismatch("one of its profiles has no boundary")
+        return FusionPick("region", sketch=sid, area=float(profile["area"]), rings=rings)
+
+    # --- features
+
+    def feature(self, record: dict) -> None:
+        place = self.at.get(record["index"])
+        if place is None:
+            return
+        fill = {
+            "extrude": self._extrude,
+            "revolve": self._revolve,
+            "loft": self._loft,
+            "sweep": self._sweep,
+        }.get(record.get("kind"))
+        feature = self.features[place]
+        if fill is None or feature.suppressed:
+            return
+        try:
+            filled, parts = fill(feature, record)
+        except Mismatch as exc:
+            self.warnings.append(f"definitions: {feature.name} is left as the file has it: {exc}")
+            return
+        if parts:
+            self.features[place] = dataclasses.replace(filled, from_fusion=tuple(parts))
+
+    def _frame(self, picks: tuple[FusionPick, ...]) -> tuple[str, Frame]:
+        sid = next((p.sketch for p in picks if p.sketch is not None), None)
+        if sid is None:
+            raise Mismatch("none of its profiles is in a sketch")
+        return sid, self.sketches[sid].frame
+
+    def _extrude(self, feature: Feature, record: dict) -> tuple[Feature, list[str]]:
+        ours = feature.extrude
+        if ours is None and feature.definition_kind != "native":
+            raise Mismatch(f"the file has it as {feature.definition_kind}")
+        if ours is not None and ours.op != record.get("operation") and ours.op != "unknown":
+            raise Mismatch(f"the file has it as a {ours.op}, Fusion as a {record.get('operation')}")
+        parts = []
+        if ours is None:
+            if record.get("solid") is False:
+                raise Mismatch("it makes a surface")
+            ours = Extrude(
+                "native",
+                None,
+                (),
+                str(record.get("operation")),
+                False,
+                "unknown",
+                None,
+                origin_kind="unknown",
+            )
+            parts.append("the operation")
+        elif ours.sheet:
+            return feature, []
+        if ours.profile_kind in OPAQUE_PROFILES:
+            picks = self.picks(record.get("profiles") or [])
+            sid, frame = self._frame(picks)
+            if ours.sketch is not None and ours.sketch not in {p.sketch for p in picks}:
+                raise Mismatch("the file takes its profile from another sketch")
+            ours = dataclasses.replace(ours, profile_kind="fusion", sketch=sid, fusion_picks=picks)
+            parts.append(f"the {len(picks)} profile(s)")
+        else:
+            frame = self.sketches[ours.sketch].frame if ours.sketch in self.sketches else None
+        sides = [s for s in record.get("sides") or [] if s]
+        tapers = [t for t in record.get("tapers") or [] if t and abs(t.get("value") or 0.0) > AGREEMENT]
+        if tapers:
+            raise Mismatch("it tapers, which this converter does not build")
+        ours, filled = _extent(ours, record.get("start") or {}, sides, frame)
+        parts += filled
+        return dataclasses.replace(feature, extrude=ours, definition_kind="extrude"), parts
+
+    def _revolve(self, feature: Feature, record: dict) -> tuple[Feature, list[str]]:
+        ours = feature.revolve
+        if ours is None and feature.definition_kind != "native":
+            raise Mismatch(f"the file has it as {feature.definition_kind}")
+        if ours is not None and ours.op not in (record.get("operation"), "unknown"):
+            raise Mismatch(f"the file has it as a {ours.op}, Fusion as a {record.get('operation')}")
+        whole = ours is None or ours.construction != "resolved"
+        if not whole and ours.profile_kind not in OPAQUE_PROFILES:
+            return feature, []
+        picks = self.picks(record.get("profiles") or [])
+        sid, _ = self._frame(picks)
+        if not whole:
+            if ours.sketch is not None and ours.sketch not in {p.sketch for p in picks}:
+                raise Mismatch("the file takes its profile from another sketch")
+            said = [f"the {len(picks)} profile(s)"]
+            ours = dataclasses.replace(ours, profile_kind="fusion", sketch=sid, fusion_picks=picks)
+            return dataclasses.replace(feature, revolve=ours), said
+        extent, axis = record.get("extent") or {}, self._axis(record.get("axis") or {})
+        angle = (extent.get("angle") or {}).get("value")
+        if extent.get("kind") != "angle" or angle is None:
+            raise Mismatch(f"it turns to {extent.get('kind')}")
+        if extent.get("symmetric") and abs(abs(angle) - 360.0) > AGREEMENT:
+            raise Mismatch("it turns on both sides of its sketch, which this converter does not build")
+        built = Revolve(
+            construction="resolved",
+            profile_kind="fusion",
+            sketch=sid,
+            profiles=(),
+            op=str(record.get("operation")),
+            extent_kind="one_sided",
+            angle_rad=math.radians(angle),
+            axis_origin=axis[0],
+            axis_direction=axis[1],
+            solid=record.get("solid") is not False,
+            fusion_picks=picks,
+        )
+        said = ["the operation", f"the {len(picks)} profile(s)", "the axis", "the angle"]
+        return dataclasses.replace(feature, revolve=built, definition_kind="revolve"), said
+
+    def _axis(self, axis: dict) -> tuple[tuple, tuple]:
+        """The axis as a point and a direction, in the coordinates of the component of its sketch."""
+        if axis.get("line"):
+            sid = self.sketch_of.get((axis.get("sketch") or {}).get("index"))
+            if sid is None:
+                raise Mismatch("its axis is a line of a sketch the file has not")
+            start, end = (_lift(self.sketches[sid].frame, p) for p in axis["line"])
+            return start, tuple(b - a for a, b in zip(start, end))
+        if axis.get("in_root") or not axis.get("origin") or not axis.get("direction"):
+            raise Mismatch(f"its axis is a {axis.get('type')} Fusion gives no line for")
+        return tuple(axis["origin"]), tuple(axis["direction"])
+
+    def _sweep(self, feature: Feature, record: dict) -> tuple[Feature, list[str]]:
+        ours = feature.sweep
+        if ours is None or ours.profile_kind not in OPAQUE_PROFILES:
+            return feature, []
+        if ours.op != record.get("operation"):
+            raise Mismatch(f"the file has it as a {ours.op}, Fusion as a {record.get('operation')}")
+        picks = self.picks(record.get("profiles") or [])
+        sid, _ = self._frame(picks)
+        if ours.sketch not in (None, sid):
+            raise Mismatch("the file takes its profile from another sketch")
+        ours = dataclasses.replace(ours, profile_kind="fusion", sketch=sid, fusion_picks=picks)
+        return dataclasses.replace(feature, sweep=ours), [f"the {len(picks)} profile(s)"]
+
+    def _loft(self, feature: Feature, record: dict) -> tuple[Feature, list[str]]:
+        ours, theirs = feature.loft, record.get("sections") or []
+        if ours is None:
+            return feature, []
+        opaque = [i for i, s in enumerate(ours.sections) if not s.region_picks]
+        if not opaque:
+            return feature, []
+        if len(theirs) != len(ours.sections) or ours.op != record.get("operation"):
+            raise Mismatch("Fusion gives it other sections or another operation")
+        sections, taken = list(ours.sections), 0
+        for i in opaque:
+            if any(p.get("kind") != "region" for p in theirs[i]):
+                continue
+            picks = self.picks(theirs[i])
+            sid, _ = self._frame(picks)
+            if sections[i].value not in ("", sid):
+                raise Mismatch(f"the file takes its section {i + 1} from another sketch")
+            sections[i] = LoftSection("sketch", sid, fusion_picks=picks)
+            taken += 1
+        if not taken:
+            return feature, []
+        loft = dataclasses.replace(ours, sections=tuple(sections))
+        return dataclasses.replace(feature, loft=loft), [f"the profiles of {taken} section(s)"]
+
+
+def _lift(frame: Frame, point) -> tuple[float, float, float]:
+    """A point of the sketch's coordinates (its third the height over the plane) in its component's."""
+    v = _cross(frame.normal, frame.u_axis)
+    height = point[2] if len(point) > 2 else 0.0
+    return tuple(
+        o + point[0] * a + point[1] * b + height * n
+        for o, a, b, n in zip(frame.origin, frame.u_axis, v, frame.normal)
+    )
+
+
+def _chain(curves: list) -> tuple[tuple[float, float], ...]:
+    """A loop's curves as one closed polygon, each turned to start where the one before it ended."""
+    pieces = [[tuple(p) for p in c] for c in curves if c]
+    if len(pieces) != len(curves) or not pieces:
+        raise Mismatch("a curve of one of its profiles has no points")
+    polygon, rest = list(pieces[0]), pieces[1:]
+    if rest and min(math.dist(polygon[0], p) for q in rest for p in (q[0], q[-1])) < min(
+        math.dist(polygon[-1], p) for q in rest for p in (q[0], q[-1])
+    ):
+        polygon.reverse()
+    while rest:
+        end = polygon[-1]
+        nearest = min(rest, key=lambda q: min(math.dist(end, q[0]), math.dist(end, q[-1])))
+        rest.remove(nearest)
+        polygon += nearest if math.dist(end, nearest[0]) <= math.dist(end, nearest[-1]) else nearest[::-1]
+    return tuple(polygon)
+
+
+def _text(ours: dict, theirs: dict) -> dict:
+    """The file's text with the place and the outline Fusion gives it."""
+    layout = theirs.get("layout") or {}
+    style = theirs.get("style") or 0
+    return {
+        **ours,
+        "font": ours.get("font") or theirs.get("font"),
+        "height": ours.get("height") or theirs.get("height"),
+        "bold": bool(style & 1),
+        "italic": bool(style & 2),
+        "box": tuple(theirs["outline_box"]),
+        "layout": layout.get("kind"),
+        "align": {0: "left", 1: "center", 2: "right"}.get(layout.get("horizontal")),
+        "vertical_align": {0: "top", 1: "middle", 2: "bottom"}.get(layout.get("vertical")),
+        "flipped": any(theirs.get("flipped") or ()),
+    }
+
+
+def _extent(ours: Extrude, start: dict, sides: list[dict], frame: Frame | None) -> tuple[Extrude, list[str]]:
+    """The extrude with the start and the sides the file leaves unread, as Fusion states them.
+
+    Fusion's first side runs along the profile's normal and its second against it, a negative amount
+    turning its side round; a symmetric extent is both sides by one amount.
+    """
+    parts: list[str] = []
+    if ours.origin_kind == "unknown":
+        if start.get("kind") != "profile_plane":
+            raise Mismatch(f"it starts at {start.get('kind')}, which is not read from Fusion")
+        ours = dataclasses.replace(ours, origin_kind="profile_plane")
+    if not sides:
+        raise Mismatch("Fusion gives it no extent")
+    if ours.extent_kind == "unknown":
+        if sides[0].get("kind") == "symmetric":
+            if sides[0].get("full_length"):
+                raise Mismatch("it is symmetric over its whole length, which is not read from Fusion")
+            sides = [{"kind": "distance", "distance": sides[0].get("distance")}] * 2
+        ours = dataclasses.replace(ours, extent_kind="two_sided" if len(sides) == 2 else "one_sided")
+        if len(sides) == 1 and _turned(sides[0]):
+            # One side against the normal is the same side of a reversed extrude.
+            ours = dataclasses.replace(ours, reversed=True)
+            sides = [_straight(sides[0])]
+    first = _unread(ours.termination, ours.to_face_plane or ours.to_face_surface or ours.to_face_points)
+    second = ours.extent_kind == "two_sided" and _unread(ours.second_termination, ours.second_to_face_plane)
+    if (first or second) and len(sides) != (2 if ours.extent_kind == "two_sided" else 1):
+        raise Mismatch(f"Fusion gives it {len(sides)} side(s) and the file {ours.extent_kind}")
+    if first:
+        side = _side(sides[0], frame)
+        ours = dataclasses.replace(
+            ours,
+            termination=side["termination"],
+            length_mm=side["length"],
+            distance_param=side["parameter"],
+            to_face_plane=side["plane"],
+            to_face_surface=side["surface"],
+            to_face_body=ours.target_bodies[0] if len(ours.target_bodies) == 1 else None,
+            backward_sides=(side["backward"], ours.backward_sides[1]),
+        )
+        parts.append(f"where its first side stops ({side['said']})")
+    elif ours.termination == "blind":
+        _agree(ours.length_mm, sides[0])
+    if second:
+        side = _side(sides[1], frame)
+        if side["surface"] is not None:
+            raise Mismatch("its second side stops at a curved face, which is not built")
+        ours = dataclasses.replace(
+            ours,
+            second_termination=side["termination"],
+            second_length_mm=side["length"],
+            second_distance_param=side["parameter"],
+            second_to_face_plane=side["plane"],
+            backward_sides=(ours.backward_sides[0], side["backward"]),
+        )
+        parts.append(f"where its second side stops ({side['said']})")
+    return ours, parts
+
+
+def _unread(termination: str, target: object) -> bool:
+    if termination in ("to_face", "to_point"):
+        return not target
+    return termination not in ("blind", "through_all")
+
+
+def _turned(side: dict) -> bool:
+    if side.get("kind") == "distance":
+        return ((side.get("distance") or {}).get("value") or 0.0) < 0
+    return side.get("kind") == "through_all" and side.get("positive") is False
+
+
+def _straight(side: dict) -> dict:
+    """A side that runs against the normal, told from a direction already turned round."""
+    amount = side.get("distance")
+    turned = {**amount, "value": abs(amount["value"])} if amount else amount
+    return {**side, "positive": True, "distance": turned}
+
+
+def _agree(length: float | None, side: dict) -> None:
+    """Refuse a sidecar whose first side is another length than the file's."""
+    value = (side.get("distance") or {}).get("value")
+    if side.get("kind") not in ("distance", "symmetric"):
+        raise Mismatch(f"the file runs its first side {length} mm and Fusion to {side.get('kind')}")
+    halves = (abs(value or 0.0), abs(value or 0.0) / 2)
+    if length is not None and min(abs(abs(length) - h) for h in halves) > AGREEMENT:
+        raise Mismatch(f"the file runs its first side {length} mm and Fusion {value} mm")
+
+
+def _side(side: dict, frame: Frame | None) -> dict:
+    out = dict.fromkeys(("length", "parameter", "plane", "surface")) | {"backward": False}
+    kind = side.get("kind")
+    if kind == "distance":
+        amount = side.get("distance") or {}
+        if amount.get("value") is None:
+            raise Mismatch("Fusion gives one of its sides no distance")
+        return {
+            **out,
+            "termination": "blind",
+            "length": abs(amount["value"]),
+            "parameter": amount.get("parameter"),
+            "backward": amount["value"] < 0,
+            "said": f"{amount.get('expression')}",
+        }
+    if kind == "through_all":
+        return {**out, "termination": "through_all", "said": "through all"}
+    if kind != "to_entity":
+        raise Mismatch(f"one of its sides stops at {kind}")
+    if abs((side.get("offset") or {}).get("value") or 0.0) > AGREEMENT:
+        raise Mismatch("one of its sides stops at an offset from an object, which is not built")
+    entity = side.get("entity") or {}
+    if frame is None:
+        raise Mismatch("the file resolves no plane for its sketch")
+    surface = entity.get("surface") or {}
+    said = f"at a {entity.get('type')}"
+    if entity.get("point_in_sketch") and surface.get("kind") in (None, "plane"):
+        # The height over the sketch says where the plane is, whatever component holds the target.
+        normal = tuple(surface.get("normal") or frame.normal)
+        plane = (_lift(frame, entity["point_in_sketch"]), normal)
+        return {**out, "termination": "to_face", "plane": plane, "said": said}
+    named = _SURFACES.get(surface.get("kind"))
+    if named is None or entity.get("in_root"):
+        raise Mismatch(f"one of its sides stops {said} ({surface.get('kind')}) this converter cannot find")
+    held = {k: tuple(v) if isinstance(v, list) else v for k, v in surface.items()}
+    if named == "sphere":
+        held["center"] = held.pop("origin")
+    return {**out, "termination": "to_face", "surface": held, "said": f"{said}, a {named}"}
+
+
+def overlay(design: Design, data: dict) -> Design:
+    """The design with every part cadmpeg left opaque that the sidecar states and the file bears out."""
+    laid = _Overlay(design, data)
+    for record in data.get("sketches") or []:
+        laid.sketch(record)
+    for record in data.get("features") or []:
+        laid.feature(record)
+    return dataclasses.replace(
+        design, sketches=laid.sketches, features=laid.features, warnings=design.warnings + laid.warnings
+    )

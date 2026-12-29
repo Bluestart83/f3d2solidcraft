@@ -2,9 +2,13 @@
 
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 from f3d2solidcraft.mappers import JOIN_TOUCHING, Context, Unsupported, definition, register
+from f3d2solidcraft.mappers.extrude import _by_entities, engine_profiles
 from f3d2solidcraft.mappers.outputs import name_outputs, no_target
-from f3d2solidcraft.model import Feature, Sketch
+from f3d2solidcraft.mappers.picks import region_indexes
+from f3d2solidcraft.model import Feature, LoftSection, Sketch
 
 _OPERATIONS = {"new_body": "new", "join": "join", "cut": "cut", "intersect": "intersect"}
 
@@ -46,6 +50,29 @@ def _apex(sketch: Sketch) -> tuple[float, float]:
             "one the apex is is not in the file"
         )
     return distinct[0]
+
+
+def _section_regions(ctx: Context, section: LoftSection, name: str) -> list[int] | None:
+    """The engine regions a section takes of its sketch, or None for a sketch that holds only one.
+
+    Sent as the whole sketch, a section of two nested outlines is an outline with a hole in it: read on
+    a private design, whose section takes the ring and the region inside it, so one outline and no
+    hole. Which regions a section takes is therefore the file's to say, or Fusion's, never assumed.
+    """
+    profiles = engine_profiles(ctx, name)
+    if section.fusion_picks:
+        return region_indexes(ctx, list(section.fusion_picks), name)
+    if section.region_picks:
+        held = SimpleNamespace(sketch=section.value, region_picks=section.region_picks)
+        found = _by_entities(ctx, held, profiles)
+        if found is not None:
+            return found
+    if len(profiles) == 1:
+        return None
+    raise Unsupported(
+        f"a section of this loft takes part of '{name}', which holds {len(profiles)} regions, and which "
+        "of them is not known"
+    )
 
 
 @register("Loft")
@@ -115,8 +142,9 @@ def map_loft(feature: Feature, ctx: Context) -> list[str]:
             # an entity this converter cannot draw, so a body through it is a body through a
             # section Fusion did not have.
             raise Unsupported("a section of this loft is missing an entity this converter cannot draw")
-        if sketch.profiles:
-            sections.append({"sketch": name})
+        if section.region_picks or section.fusion_picks or sketch.profiles:
+            profiles = _section_regions(ctx, section, name)
+            sections.append({"sketch": name, **({} if profiles is None else {"profiles": profiles})})
             continue
         # No loop: an apex. The point has to be in the engine's sketch to be named, and `map_sketch`
         # draws no point entity at all — so it is drawn here, for the one sketch a loft asks it of,

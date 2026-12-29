@@ -7,7 +7,7 @@ from collections import Counter
 from dataclasses import dataclass, field
 from itertools import pairwise
 
-from f3d2solidcraft.engine import CommandRefused
+from f3d2solidcraft.engine import CommandRefused, rolled_back
 from f3d2solidcraft.geometry import (
     UnsupportedGeometry,
     bezier_spans,
@@ -18,7 +18,7 @@ from f3d2solidcraft.geometry import (
 )
 from f3d2solidcraft.mappers import Context, Unsupported, definition, register
 from f3d2solidcraft.mappers.components import holder_of, placed_frame
-from f3d2solidcraft.mappers.params import negated
+from f3d2solidcraft.mappers.params import embedded, named_length, negated
 from f3d2solidcraft.model import Feature, Sketch, SketchEntity
 
 
@@ -950,6 +950,65 @@ def _dimensions(
     return warnings, tally
 
 
+# How far a text's outline may be from Fusion's, as a share of its larger side, and be the same font.
+OUTLINE_SHARE = 5e-3
+
+
+def _draw_text(ctx: Context, e: SketchEntity) -> tuple[dict, list[str]]:
+    """The live text (`sketch.text`) that covers the outline Fusion gives a text, and what to say of it.
+
+    Fusion's height is that of a capital as drawn, SolidCraft's the font's nominal one, and each places
+    a text by its own frame. So the text is drawn once apart, at the origin, at its own height and
+    angle, and measured: the height is scaled and the text moved for its outline to be Fusion's. The
+    height stays an expression over the parameter that drives it. An outline whose two sides do not
+    scale alike is another font's, which is said and drawn all the same.
+    """
+    g = e.geometry
+    if g.get("box") is None:
+        raise Unsupported("the file gives this text no place (see convert --definitions)")
+    if g.get("layout") != "MultiLineTextDefinition" or g.get("flipped"):
+        raise Unsupported(f"a text laid out as {g.get('layout')}, flipped: {bool(g.get('flipped'))}")
+    if not g.get("text") or not g.get("height"):
+        raise Unsupported("the file gives this text no words or no height")
+    params = {
+        "text": g["text"],
+        "font": g.get("font") or "",
+        "angle": f"{math.degrees(g.get('angle') or 0.0):.10g} deg",
+        **{k: g[k] for k in ("bold", "italic", "align", "vertical_align") if g.get(k)},
+    }
+    height = named_length(ctx, g.get("height_param"), g["height"]) or f"{g['height']:.10g} mm"
+    low, high = _text_box(ctx, {**params, "height": height})
+    wide, tall = high[0] - low[0], high[1] - low[1]
+    u0, v0, u1, v1 = g["box"]
+    scale = (u1 - u0 + v1 - v0) / (wide + tall)
+    warnings = []
+    off = max(abs(wide * scale - (u1 - u0)), abs(tall * scale - (v1 - v0)))
+    if off > OUTLINE_SHARE * max(u1 - u0, v1 - v0):
+        warnings.append(
+            f"text {g['text']!r}: {params['font']} gives another outline here than in Fusion, "
+            f"{wide * scale:.4g} x {tall * scale:.4g} mm against {u1 - u0:.4g} x {v1 - v0:.4g}"
+        )
+    centre = [(u0 + u1) / 2 - scale * (low[0] + high[0]) / 2, (v0 + v1) / 2 - scale * (low[1] + high[1]) / 2]
+    return {**params, "height": f"{embedded(height)} * {scale:.9g}", "at": centre}, warnings
+
+
+def _text_box(ctx: Context, params: dict) -> tuple[list[float], list[float]]:
+    """The corners of a text's outline drawn with its anchor at the origin, measured and undone."""
+    with rolled_back(ctx.engine, ctx.engine.undo_depth()):
+        name = "f3d2solidcraft trial"
+        ctx.engine.execute("sketch.create", {"plane": "XY", "name": name})
+        ctx.engine.execute("sketch.text", {**params, "at": [0, 0]})
+        ctx.engine.execute("sketch.finish", {})
+        out = ctx.engine.execute(
+            "solid.extrude", {"sketch": name, "distance": "1 mm", "operation": "new", "name": name}
+        )
+        boxes = [b["bbox"] for b in ctx.engine.body_readings(out["created_bodies"])]
+    return (
+        [min(b["min"][i] for b in boxes) for i in range(2)],
+        [max(b["max"][i] for b in boxes) for i in range(2)],
+    )
+
+
 def _name(feature: Feature, ctx: Context) -> str:
     """The name to create this sketch under: the one Fusion shows, made unique.
 
@@ -995,7 +1054,19 @@ def build_sketch(sketch: Sketch, name: str | None, ctx: Context) -> list[str]:
     # out is named, one warning each, and the sketch goes into `ctx.partial_sketches` so no feature
     # builds a body from a profile with a piece missing (spec section 87).
     drawable, per_entity = [], []
+    texts: list[tuple[SketchEntity, dict]] = []
     for entity in wanted:
+        if entity.kind == "text":
+            try:
+                text, said = _draw_text(ctx, entity)
+            except (Unsupported, CommandRefused) as exc:
+                refused = "refused by SolidCraft: " if isinstance(exc, CommandRefused) else ""
+                words = entity.geometry.get("text")
+                warnings.append(f"the text {words!r} is not in this sketch: {refused}{exc}")
+                continue
+            warnings += said
+            texts.append((entity, text))
+            continue
         try:
             per_entity.append(_draw(entity))
         except (Unsupported, UnsupportedGeometry) as exc:
@@ -1004,7 +1075,7 @@ def build_sketch(sketch: Sketch, name: str | None, ctx: Context) -> list[str]:
             warnings.append(f"{entity.kind} {entity.id.rsplit('/', 1)[-1]} is not in this sketch: {exc}")
             continue
         drawable.append(entity)
-    if wanted and not drawable:
+    if wanted and not drawable and not texts:
         # Every entity refused, so there is no sketch to draw — as against a sketch that simply has
         # no curves, which several of the corpus's do (points only) and which builds empty and
         # `exact` as it always did. Guarding on `not drawable` alone took three of those down.
@@ -1018,6 +1089,7 @@ def build_sketch(sketch: Sketch, name: str | None, ctx: Context) -> list[str]:
         params["name"] = name
     # One round trip for the plane and every curve; the engine rolls it all back if one fails.
     commands = [cmd for cmds in per_entity for cmd in cmds]
+    commands += [{"command": "sketch.text", "params": text} for _, text in texts]
     results = ctx.engine.batch([{"command": "sketch.create", "params": params}] + commands)
     created = results[0]
     at = 1
@@ -1040,6 +1112,9 @@ def build_sketch(sketch: Sketch, name: str | None, ctx: Context) -> list[str]:
         if e.construction and e.kind not in ("line", "circle", "arc"):
             drawn = ", ".join(ctx.curve_ids[e.id])
             warnings.append(f"construction {e.kind} {drawn} drawn as normal geometry")
+    for (e, text), out in zip(texts, results[at:]):
+        ctx.curve_ids[e.id] = tuple(out["created"]["curves"])
+        warnings.append(f"text {text['text']!r} drawn live in {text['font']}, {text['height']}")
     warnings += _fix_derived(ctx, drawable)
     for c in sketch.constraints:
         if c.kind in ("horizontal", "vertical"):
@@ -1071,7 +1146,7 @@ def build_sketch(sketch: Sketch, name: str | None, ctx: Context) -> list[str]:
         )
     ctx.sketch_names[sketch.id] = created["name"]
     ctx.dimensions[sketch.id] = {"sketch": created["name"], "tally": tally}
-    if len(drawable) != len(wanted):
+    if len(drawable) + len(texts) != len(wanted):
         # Registered all the same: the sketch is in the design, `_hide_sketches` can reach it and the
         # report can name it. What this records is that a feature must not build on it.
         ctx.partial_sketches.add(sketch.id)

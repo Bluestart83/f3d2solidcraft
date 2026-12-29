@@ -1735,6 +1735,66 @@ def _from_faces(feature: Feature, ctx: Context) -> list[str]:
     return warnings
 
 
+def _from_fusion(feature: Feature, ctx: Context) -> list[str]:
+    """Extrude the profile Fusion states where the file's own pick is opaque (`definitions.overlay`).
+
+    `solid.extrude` takes regions of one sketch, texts of one sketch or faces of one body, and Fusion
+    takes them together. Each kind is one command of the same extent, which is the same feature: a new
+    body is made by the first and joined by the rest, a join or a cut is the sum of its parts. An
+    intersection is not, so it is refused in more than one.
+    """
+    from f3d2solidcraft.mappers.picks import selections
+
+    ex = feature.extrude
+    if ex.op not in _OPERATIONS:
+        raise Unsupported(f"extrude operation {ex.op}")
+    operation, targets = _OPERATIONS[ex.op], join_targets(ctx, feature)
+    if operation != "new" and not targets:
+        raise no_target(ctx, operation)
+    taken = selections(ctx, ex.fusion_picks)
+    if operation == "intersect" and len(taken) > 1:
+        raise Unsupported(f"it intersects with {len(taken)} selections at once, which is not a sum of them")
+    extent, warnings = _extent(ctx, feature)
+    several = operation == "new" and len(feature.outputs) > 1
+    normal = ctx.design.sketches[ex.sketch].frame.normal
+    created: list[str] = []
+    changed: list[str] = []
+    for number, selection in enumerate(taken, start=1):
+        # The direction and the start offset are told along the normal of what is extruded.
+        own = selection.normal
+        if own is None:
+            own = ctx.design.sketches[selection.sketch].frame.normal
+        along = sum(a * b for a, b in zip(own, normal))
+        if abs(abs(along) - 1.0) > TO_FACE_DUST:
+            raise Unsupported("its profiles do not lie in parallel planes")
+        turned = along < 0
+        params = {
+            **selection.params,
+            **extent,
+            "direction": "negative" if ex.reversed != turned else "positive",
+            "operation": operation,
+            "name": feature.name if number == 1 else f"{feature.name} ({number})",
+            "touching": touching_for(feature),
+        }
+        if turned and "start_offset" in extent:
+            params["start_offset"] = negated(extent["start_offset"])
+        if operation != "new":
+            params["targets"] = targets
+        elif number > 1 and not several:
+            params |= {"operation": "join", "targets": created[:1]}
+        out = ctx.engine.execute("solid.extrude", params)
+        created += [b for b in out.get("created_bodies") or [] if b not in created]
+        changed += [b for b in out.get("changed_bodies") or [] if b not in created and b not in changed]
+        if out.get("warning"):
+            warnings.append(str(out["warning"]))
+    said = " and ".join(s.said for s in taken)
+    warnings.append(f"its profile is Fusion's own: {said}")
+    if len(taken) > 1:
+        warnings.append(f"built as {len(taken)} extrudes of the same extent, one per kind of profile")
+    name_outputs(feature, ctx, {"created_bodies": created, "changed_bodies": changed}, warnings)
+    return warnings
+
+
 @register("Extrude")
 @definition("extrude")
 def map_extrude(feature: Feature, ctx: Context) -> list[str] | tuple[str, list[str]]:
@@ -1778,6 +1838,8 @@ def map_extrude(feature: Feature, ctx: Context) -> list[str] | tuple[str, list[s
         return _surface(feature, ctx)
     if ex.profile_kind == "historical_faces":
         return _from_faces(feature, ctx)
+    if ex.fusion_picks:
+        return _from_fusion(feature, ctx)
     supported = ex.sketch is not None and (
         ex.profile_kind == "sketch_profiles"
         # A `sketch_regions` extrude is supported when the file names its loops, and also when it

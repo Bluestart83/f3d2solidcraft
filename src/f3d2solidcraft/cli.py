@@ -17,7 +17,7 @@ from pathlib import Path
 
 import zstandard
 
-from f3d2solidcraft import __version__
+from f3d2solidcraft import __version__, definitions
 from f3d2solidcraft.engine import BodyUnmeasurable, CommandRefused, Engine, EngineError
 from f3d2solidcraft.fallback import apply_fallback, name_bodies, original_step
 from f3d2solidcraft.mappers import MAPPERS
@@ -26,7 +26,7 @@ from f3d2solidcraft.model import Design
 from f3d2solidcraft.oracle import Oracle, OracleUnavailable, PlacementsUnmeasurable
 from f3d2solidcraft.paint import paint_native
 from f3d2solidcraft.reader import read_design
-from f3d2solidcraft.replay import replay
+from f3d2solidcraft.replay import ReplayResult, replay
 from f3d2solidcraft.report import build_report, summary
 from f3d2solidcraft.tools import ToolFailed, ToolMissing, Tools, find_tools, long_path, tool_version
 from f3d2solidcraft.verify import (
@@ -91,6 +91,7 @@ def _in_engine(
         # while on success a failed delete still aborts instead of saving the reference.
         with oracle if oracle is not None else contextlib.nullcontext():
             result, ctx = replay(design, eng, oracle, progress=progress, max_regions=max_regions)
+            say_what_fusion_gave(design, result)
             # The reference the oracle already read *is* the original, so the verification
             # takes its view of it from there instead of opening the STEP again at the end.
             original = _reference_reading(oracle)
@@ -161,6 +162,25 @@ def _in_engine(
         )
 
 
+def say_what_fusion_gave(design: Design, result: ReplayResult) -> None:
+    """Put on each feature's row of the report the parts of it that came from Fusion, not the file."""
+    given = {f.ordinal: f.from_fusion for f in design.features if f.from_fusion}
+    for row in result.features:
+        if row.ordinal in given:
+            row.warnings.insert(0, f"from Fusion, unread in the file: {', '.join(given[row.ordinal])}")
+
+
+def _defined(design: Design, f3d: Path, source: Path | None) -> Design:
+    """The design with the definitions Fusion gives of what the file leaves opaque, where asked for."""
+    sidecar = definitions.find(source, f3d) if source is not None else None
+    if sidecar is None:
+        return design
+    laid = definitions.overlay(design, definitions.load(sidecar))
+    filled = sum(1 for f in laid.features if f.from_fusion)
+    laid.warnings.append(f"{filled} feature(s) completed from Fusion's own definitions ({sidecar.name})")
+    return laid
+
+
 def _unverified(design: Design) -> str:
     """Why there was no original to compare with: a design with no solid has none to give."""
     if not design.bodies:
@@ -176,6 +196,7 @@ def convert(
     tools: Tools,
     progress: Callable[[int, int, str], None] | None = None,
     max_regions: int | None = None,
+    source: Path | None = None,
 ) -> dict:
     # Every path the engine sees is spelt out in full: on Windows it refuses an 8.3 short name, which a
     # user's own path can be as much as the temp dir below (spec of `long_path`).
@@ -194,7 +215,7 @@ def convert(
     try:
         with tempfile.TemporaryDirectory(prefix="f3d2sc-") as tmp_name:
             tmp = long_path(tmp_name)
-            design = read_design(f3d, tools.cadmpeg, tmp)
+            design = _defined(read_design(f3d, tools.cadmpeg, tmp), f3d, source)
             # left by read_design; ~25x the .f3d, so it goes as soon as possible
             cadir = tmp / "design.cadir.json"
             step = original_step(tools.cadmpeg, cadir, tmp / "original.step")
@@ -386,7 +407,7 @@ def _peak_working_set(pid: int) -> int:
         kernel32.CloseHandle(handle)
 
 
-def _measured_convert(f3d: Path, out_dir: Path) -> dict:
+def _measured_convert(f3d: Path, out_dir: Path, source: Path | None = None) -> dict:
     """Convert in a child process: wall time and that process's peak memory."""
     report_path = out_dir / f"{f3d.stem}.report.json"
     log = out_dir / f"{f3d.stem}.log"
@@ -401,6 +422,7 @@ def _measured_convert(f3d: Path, out_dir: Path) -> dict:
         "--report",
         str(report_path),
         "--force",
+        *(["--definitions", str(source)] if source is not None else []),
     ]
     report_path.unlink(missing_ok=True)  # a stale report from an earlier run must never be read
     start = time.monotonic()
@@ -502,7 +524,7 @@ def _tool_notes(was: dict, now: dict) -> list[str]:
 
 
 def bench(
-    corpus: Path, out_dir: Path, baseline: Path | None, tools: Tools
+    corpus: Path, out_dir: Path, baseline: Path | None, tools: Tools, source: Path | None = None
 ) -> tuple[dict, list[str], list[str]]:
     # A bad baseline fails before any work.
     was_tools, before = _load_baseline(baseline) if baseline else ({}, {})
@@ -512,7 +534,7 @@ def bench(
         "cadmpeg": tool_version(tools.cadmpeg),
     }
     files = sorted([*corpus.rglob("*.f3d"), *corpus.rglob("*.f3z")])
-    results = {f.name: _measured_convert(f, out_dir) for f in files}
+    results = {f.name: _measured_convert(f, out_dir, source) for f in files}
     # Recorded with the numbers, not beside them: a baseline that does not carry the versions it was
     # measured on cannot be compared honestly, and a file is the only thing that outlives the run.
     (out_dir / "bench.json").write_text(
@@ -560,6 +582,13 @@ def main(argv: list[str] | None = None) -> int:
         help="most regions a sketch may hold for an opaque profile to be inferred (default 29, measured)",
     )
     c.add_argument(
+        "--definitions",
+        type=Path,
+        metavar="FILE|FOLDER",
+        help="what Fusion states of the features the file leaves opaque, as scripts/fusion_definitions.py "
+        "writes it: a file, or a folder holding <design>.definitions.json",
+    )
+    c.add_argument(
         "--progress",
         action="store_true",
         help="write one JSON line per feature, and one with the exit code at the end (for the desktop app)",
@@ -571,6 +600,7 @@ def main(argv: list[str] | None = None) -> int:
     b.add_argument("corpus", type=Path)
     b.add_argument("--out", type=Path, required=True)
     b.add_argument("--baseline", type=Path)
+    b.add_argument("--definitions", type=Path, metavar="FOLDER", help="as convert's, for each design")
     sub.add_parser("mcp", help="serve the converter over MCP on stdio")
     args = parser.parse_args(argv)
     if args.cmd == "mcp":
@@ -588,7 +618,9 @@ def main(argv: list[str] | None = None) -> int:
         try:
             tools = find_tools()
             if args.cmd == "bench":
-                results, regressions, notes = bench(args.corpus, args.out, args.baseline, tools)
+                results, regressions, notes = bench(
+                    args.corpus, args.out, args.baseline, tools, args.definitions
+                )
                 ok = sum(1 for r in results.values() if r.get("ok"))
                 slowest = max((r["seconds"] for r in results.values()), default=0)
                 heaviest = max((r["peak_mb"] for r in results.values()), default=0)
@@ -618,6 +650,7 @@ def main(argv: list[str] | None = None) -> int:
                 tools,
                 progress=progress,
                 max_regions=args.max_regions,
+                source=args.definitions,
             )
         except (
             ToolMissing,
