@@ -230,6 +230,38 @@ def _start(start, sketch) -> dict:
     return {"kind": "profile_plane" if kind == "ProfilePlaneStartDefinition" else kind}
 
 
+def _made_by(face, extrudes: list) -> dict | None:
+    """The extrude whose cap this face is, by its timeline index, and which cap: its end or its start."""
+    for index, feature in reversed(extrudes):
+        for cap in ("endFaces", "startFaces"):
+            if any(face == f for f in _collection(_try(lambda f=feature, c=cap: getattr(f, c)))):
+                return {"index": index, "cap": "end" if cap == "endFaces" else "start"}
+    return None
+
+
+def _reference(entity, extrudes: list) -> dict | None:
+    """The plane or the planar face a sketch or an offset plane stands on, and what made it."""
+    out = _entity(entity)
+    if out is None:
+        return None
+    if out["type"] == "ConstructionPlane":
+        # A component's own planes are no timeline item.
+        out["index"] = _try(lambda: entity.timelineObject.index)
+    elif out["type"] == "BRepFace":
+        out["made_by"] = _made_by(entity, extrudes)
+    return out
+
+
+def _plane(plane, extrudes: list) -> dict:
+    """A construction plane: where it is, and for one offset from another, that one and how far."""
+    definition = _try(lambda: plane.definition)
+    out = {"surface": _surface(plane.geometry), "kind": _type(definition)}
+    if out["kind"] == "ConstructionPlaneOffsetDefinition":
+        out["offset"] = _length(definition, "offset")
+        out["base"] = _reference(_try(lambda: definition.planarEntity), extrudes)
+    return out
+
+
 def _spread(feature, which: str) -> dict:
     """One direction of a rectangular pattern: how many instances, over what, on which sides."""
     return {
@@ -405,7 +437,8 @@ def _bodies(design) -> list[dict]:
 
 
 def _definitions(design) -> dict:
-    features, sketches, items = [], [], []
+    features, sketches, planes, items = [], [], [], []
+    extrudes = []  # the extrudes the walk has passed, with their timeline indexes
     bodies = _bodies(design)  # read before the timeline is rolled back
     for item in _items(design.timeline):
         record = {"index": item.index, "name": _try(lambda item=item: item.name)}
@@ -416,7 +449,14 @@ def _definitions(design) -> dict:
             items.append(dict(record))
             if record["suppressed"]:
                 continue
-            if record["type"] == "Sketch":
+            if record["type"] == "ExtrudeFeature":
+                extrudes.append((item.index, entity))
+            if record["type"] in ("Sketch", "ConstructionPlane"):
+                # What it stands on is a face only as the timeline had it then.
+                item.rollTo(False)
+            if record["type"] == "ConstructionPlane":
+                planes.append({**record, **_plane(entity, extrudes)})
+            elif record["type"] == "Sketch":
                 texts = [_text(t) for t in _collection(_try(lambda e=entity: e.sketchTexts))]
                 sketches.append(
                     {
@@ -426,6 +466,7 @@ def _definitions(design) -> dict:
                         "x": _try(lambda e=entity: _unit(e.xDirection)),
                         "y": _try(lambda e=entity: _unit(e.yDirection)),
                         "curves": _try(lambda e=entity: e.sketchCurves.count),
+                        "on": _reference(_try(lambda e=entity: e.referencePlane), extrudes),
                         "texts": texts,
                     }
                 )
@@ -435,7 +476,13 @@ def _definitions(design) -> dict:
                 features.append({**record, **_feature(item.entity)})
         except Exception as exc:  # noqa: BLE001  (one unreadable feature does not cost the others)
             features.append({**record, "error": str(exc)})
-    return {"bodies": bodies, "timeline": items, "sketches": sketches, "features": features}
+    return {
+        "bodies": bodies,
+        "timeline": items,
+        "planes": planes,
+        "sketches": sketches,
+        "features": features,
+    }
 
 
 def _files(folder):

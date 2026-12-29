@@ -25,6 +25,8 @@ SUFFIX = ".definitions.json"
 
 # How far apart two readings of one length may be, in mm: both state it to full precision.
 AGREEMENT = 1e-4
+# How far from 1 the product of two unit normals may be and their planes be parallel.
+PARALLEL = 1e-9
 # The profile kinds the reader gives a pick it could not resolve to regions.
 OPAQUE_PROFILES = frozenset({"native", "sketch", "sketch_selection", "unknown"})
 # Fusion's feature types by the definition kind they fill.
@@ -140,6 +142,8 @@ class _Overlay:
         self.at = _pairs(self.features, data.get("timeline") or [])
         self.sketch_of: dict[int, str] = {}  # Fusion's timeline index -> the file's sketch id
         self.texts: dict[tuple[int, int], str] = {}  # (sketch index, text index) -> the file's entity id
+        self.planes = {p["index"]: p for p in data.get("planes") or []}
+        self.on: dict[str, dict] = {}  # the file's sketch id -> what Fusion says it stands on
 
     # --- sketches and their texts
 
@@ -155,6 +159,7 @@ class _Overlay:
             )
             return
         self.sketch_of[record["index"]] = sid
+        self.on[sid] = record.get("on")
         sketch = self.sketches[sid]
         ours = [e for e in sketch.entities if e.kind == "text"]
         placed = {}
@@ -176,6 +181,60 @@ class _Overlay:
             self.sketches[sid] = dataclasses.replace(sketch, entities=entities)
             said = f"the place of {len(placed)} text(s)"
             self.features[place] = dataclasses.replace(self.features[place], from_fusion=(said,))
+
+    # --- what the sketches stand on
+
+    def stand(self, record: dict) -> None:
+        """Record which parameters move a sketch's plane: the offsets and the extrudes it stands on."""
+        sid = self.sketch_of.get(record["index"])
+        if sid is None or self.sketches[sid].frame is None:
+            return
+        frame = self.sketches[sid].frame
+        lifts = self._lifts(frame.origin, frame.normal, record.get("on"), len(self.data["timeline"]))
+        if lifts:
+            self.sketches[sid] = dataclasses.replace(self.sketches[sid], lifted_by=tuple(lifts))
+
+    def _lifts(self, point, normal, on: dict | None, steps: int) -> list[tuple[str, float]]:
+        """The parameters that carry a plane from a fixed one, down what it stands on.
+
+        Each step is checked: the plane must lie from the next one by the very length the parameter
+        has, one way or the other. A step this does not read (a side face, a plane at an angle, an
+        extrude up to an object) ends the walk, and the plane follows only what is above it.
+        """
+        if not on or steps <= 0:
+            return []
+        if on.get("type") == "ConstructionPlane":
+            plane = self.planes.get(on.get("index"))
+            if plane is None or not plane.get("base"):
+                return []
+            base = plane["base"]
+            amount = plane.get("offset") or {}
+            under = _place(base)
+            step = [(amount.get("parameter"), amount.get("value"))]
+        elif on.get("type") == "BRepFace" and on.get("made_by"):
+            place = self.at.get(on["made_by"]["index"])
+            extrude = self.features[place].extrude if place is not None else None
+            sketch = self.sketches.get(extrude.sketch) if extrude is not None else None
+            if sketch is None or sketch.frame is None or extrude.origin_kind != "profile_plane":
+                return []
+            base = self.on.get(extrude.sketch)
+            under = (sketch.frame.origin, sketch.frame.normal)
+            step = [
+                (extrude.distance_param, extrude.length_mm),
+                (extrude.second_distance_param, extrude.second_length_mm),
+            ]
+        else:
+            return []
+        if under is None or abs(abs(_dot(under[1], normal)) - 1.0) > PARALLEL:
+            return []
+        height = _dot([a - b for a, b in zip(point, under[0])], normal)
+        below = self._lifts(under[0], normal, base, steps - 1)
+        if abs(height) <= AGREEMENT:
+            return below
+        for name, value in step:
+            if name and value is not None and abs(abs(value) - abs(height)) <= AGREEMENT:
+                return [(name, height), *below]
+        return []
 
     # --- profiles
 
@@ -368,6 +427,18 @@ class _Overlay:
         return dataclasses.replace(feature, loft=loft), [f"the profiles of {taken} section(s)"]
 
 
+def _dot(a, b) -> float:
+    return sum(x * y for x, y in zip(a, b))
+
+
+def _place(entity: dict) -> tuple | None:
+    """A point and the normal of a plane or a planar face, in its component's coordinates."""
+    surface = entity.get("surface") or {}
+    if surface.get("kind") != "plane" or entity.get("in_root") or not surface.get("origin"):
+        return None
+    return tuple(surface["origin"]), tuple(surface["normal"])
+
+
 def _lift(frame: Frame, point) -> tuple[float, float, float]:
     """A point of the sketch's coordinates (its third the height over the plane) in its component's."""
     v = _cross(frame.normal, frame.u_axis)
@@ -550,6 +621,9 @@ def overlay(design: Design, data: dict) -> Design:
         laid.sketch(record)
     for record in data.get("features") or []:
         laid.feature(record)
+    # After the features: what a sketch stands on can be an extrude only Fusion states whole.
+    for record in data.get("sketches") or []:
+        laid.stand(record)
     return dataclasses.replace(
         design, sketches=laid.sketches, features=laid.features, warnings=design.warnings + laid.warnings
     )

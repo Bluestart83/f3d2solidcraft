@@ -124,6 +124,10 @@ class Sketch:
     dimensions: tuple[Parameter, ...] = ()
     # The dimensions cadmpeg types, with what each one measures (`SketchDimension`).
     typed_dimensions: tuple[SketchDimension, ...] = ()
+    # What the sketch's plane follows, as Fusion states it (`definitions`): the parameters whose sum, each
+    # with the signed length it has now, is how far along its normal the plane lies from a fixed one.
+    # Empty for a plane that follows nothing, or nothing that is read.
+    lifted_by: tuple[tuple[str, float], ...] = ()
     # Fusion hides a sketch once it has been used, which is nearly always: measured, 86 of the
     # corpus's 88 sketches are hidden. `True` when the file says nothing.
     visible: bool = True

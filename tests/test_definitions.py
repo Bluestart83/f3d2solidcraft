@@ -352,6 +352,82 @@ def test_a_text_stays_live_where_and_as_tall_as_fusion_draws_it(tools, tmp_path)
     assert taken == {"type": "text_regions", "links": [link["id"]]}
 
 
+def _standing(on, planes=()) -> tuple[Design, dict]:
+    """A square extruded 5 mm by `d1`, and a sketch at z = 7 that stands on what `on` says."""
+    sketches = [_sketch("a", *_square("a", 0, 0, 10)), _sketch("d", *_square("d", 2, 2, 3), z=7.0)]
+    base = _feature(1, "Extrude1", "extrude", ("b",), extrude=_extrude(distance_param="d1"))
+    features = [_feature(0, "Sketch1", "sketch", sketch="a"), base]
+    features.append(_feature(2, "Sketch2", "sketch", sketch="d"))
+    design = Design("", [], {s.id: s for s in sketches}, features, [])
+    data = {
+        "timeline": [
+            _item(0, "Sketch1", "Sketch"),
+            _item(1, "Extrude1", "ExtrudeFeature"),
+            _item(2, "Sketch2", "Sketch"),
+        ],
+        "planes": list(planes),
+        "sketches": [_plane(0, "Sketch1"), {**_plane(2, "Sketch2", z=7.0), "on": on}],
+    }
+    return design, data
+
+
+def _level(z, **more) -> dict:
+    surface = {"kind": "plane", "origin": [1.0, 1.0, z], "normal": [0.0, 0.0, 1.0]}
+    return {"type": "ConstructionPlane", "in_root": False, "surface": surface, **more}
+
+
+def _offset_plane(made_by) -> dict:
+    top = {**_level(5.0), "type": "BRepFace", "made_by": made_by}
+    offset = {"parameter": "d2", "value": 2.0, "expression": "2 mm"}
+    return {"index": 9, "name": "Plane1", "kind": "x", "offset": offset, "base": top}
+
+
+def test_a_sketch_stands_on_an_offset_plane_and_the_extrude_under_it():
+    plane = _offset_plane({"index": 1, "cap": "end"})
+    design, data = _standing(_level(7.0, index=9), [plane])
+    laid = definitions.overlay(design, data)
+    assert laid.sketches["d"].lifted_by == (("d2", 2.0), ("d1", 5.0))
+    assert laid.sketches["a"].lifted_by == ()
+
+
+@pytest.mark.parametrize(
+    ("plane", "lifted"),
+    [
+        # A face no extrude's cap is (a side face): what is above it still follows.
+        (_offset_plane(None), (("d2", 2.0),)),
+        # An offset that is not the distance between the two planes is not read as one.
+        ({**_offset_plane(None), "offset": {"parameter": "d2", "value": 3.0}}, ()),
+    ],
+)
+def test_a_step_that_is_not_read_ends_what_the_sketch_follows(plane, lifted):
+    design, data = _standing(_level(7.0, index=9), [plane])
+    assert definitions.overlay(design, data).sketches["d"].lifted_by == lifted
+
+
+def test_a_sketch_moves_with_the_parameters_its_plane_follows(tools, tmp_path):
+    sketch = _sketch("d", *_square("d", 2, 2, 3), z=7.0)
+    sketch = dataclasses.replace(sketch, lifted_by=(("d2", 2.0), ("d1", 5.0)))
+    with Engine(tools.solidcraft_cli, [tmp_path]) as eng:
+        eng.new_design()
+        for name, value in (("d1", 5), ("d2", -2)):
+            eng.execute("parameters.add", {"name": name, "expression": f"{value} mm", "unit": "mm"})
+        names = {"d1": "d1", "d2": "d2"}
+        ctx = Context(eng, _design(sketches=[sketch]), names, {}, {}, {}, {})
+        # `d2` holds the opposite of the way the plane lies: it follows all the same.
+        ctx.param_values.update({"d1": (5.0, "mm"), "d2": (-2.0, "mm")})
+        warnings = build_sketch(sketch, "S", ctx)
+
+        def height():
+            return eng.query("sketch.inspect", {"sketch": "S"})["world_plane"]["origin"][2]
+
+        before = height()
+        eng.execute("parameters.change", {"name": "d1", "expression": "6 mm"})
+        eng.execute("parameters.change", {"name": "d2", "expression": "-4 mm"})
+        after = height()
+    assert (before, after) == pytest.approx((7.0, 10.0))
+    assert "its plane follows d2, d1" in warnings
+
+
 def test_a_font_that_draws_another_outline_is_said(tools, tmp_path):
     sketch = _sketch("a", _text("H", box=(0.0, 0.0, 20.0, 10.0), layout="MultiLineTextDefinition"))
     with Engine(tools.solidcraft_cli, [tmp_path]) as eng:
