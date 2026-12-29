@@ -26,7 +26,7 @@ REFINED_RINGS, MOVED_RINGS = 3, 1
 # larger sets go in overlapping batches, in as many rounds as it takes the moves to die out.
 PULL_BATCH, PULL_STEP, PULL_ROUNDS = 128, 67, 80
 #: A round whose largest move is under this, in millimetres, changes nothing more.
-PULL_SETTLED = 1e-4
+PULL_SETTLED = 1e-3
 #: The size of the one-face cage a Form starts from, before its points are put where they belong.
 _SEED = [10.0, 10.0, 1.0]
 
@@ -178,8 +178,10 @@ def _fit_poles(form: _Editor, cage: Cage, reference: str, refinement: int) -> in
     near = _rings(state["faces"], first, REFINED_RINGS)
     refined = [i for i, f in enumerate(state["faces"]) if near.issuperset(f)]
     form.run("refine", {"faces": refined, "counts": [refinement, refinement]})
-    movable = _rings(state["faces"], first, MOVED_RINGS) | set(range(base, len(form.state()["points"])))
-    moved = [p for p in sorted(movable) if _selectable(form, reference, p)]
+    # A refined cage lists points no face uses: they are its own bookkeeping, and cannot be moved.
+    used = {p for f in form.state()["faces"] for p in f}
+    movable = _rings(state["faces"], first, MOVED_RINGS)
+    moved = sorted(p for p in used if p >= base or p in movable)
     calm = 0
     for k in range(PULL_ROUNDS):
         batch = (
@@ -190,16 +192,6 @@ def _fit_poles(form: _Editor, cage: Cage, reference: str, refinement: int) -> in
         if calm >= 2 * len(moved):
             break  # every point twice over, with none that moved
     return len(moved)
-
-
-def _selectable(form: _Editor, reference: str, point: int) -> bool:
-    """Whether a point of a refined cage can be moved: some only mark where a finer face ends."""
-    try:
-        form.run("pull", {"body": reference, "vertices": [point], "points": "control", "clearance": False})
-    except CommandRefused as exc:
-        return "selectable" not in exc.message
-    form.run("undo", {})
-    return True
 
 
 def _finish(form: _Editor, name: str, reference: str) -> tuple[dict, float]:
