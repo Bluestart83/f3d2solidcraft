@@ -291,7 +291,21 @@ def _curve(curve: object) -> dict:
     return {"kind": kind or "unknown", **v}
 
 
-def _entity(e: dict) -> dict:
+def _text(value: object, options: dict, values: _Values) -> dict:
+    """A sketch text's words and style. CADIR 11 states no place for it: Fusion keeps that in a frame."""
+    text = _dict(_dict(value).get("text"))
+    height = text.get("height") or _tagged(options.get("f3d:text_height"))[1]
+    return {
+        "kind": "text",
+        "text": text.get("content"),
+        "font": text.get("font"),
+        "height": values.number(height),
+        "height_param": values.parameter(height)[0],
+        "angle": values.number(text.get("angle")),
+    }
+
+
+def _entity(e: dict, values: _Values) -> dict:
     kind, value = _tagged(e.get("definition"))
     if kind == "free":
         geometry = _curve(value)
@@ -300,7 +314,9 @@ def _entity(e: dict) -> dict:
         geometry = _curve(solved) if solved is not None else {"kind": "unknown"}
     else:
         geometry = {"kind": "unknown"}
-    form, _ = _tagged(_dict(value).get("form")) if kind == "defined" else (None, None)
+    form, stated = _tagged(_dict(value).get("form")) if kind == "defined" else (None, None)
+    if form == "text":
+        geometry = _text(stated, _dict(e.get("native_options")), values)
     return {
         "id": e.get("id"),
         "sketch": e.get("sketch"),
@@ -1051,6 +1067,23 @@ def _surface_key(state: dict, face: str) -> tuple | None:
     return None
 
 
+def _added_surfaces(before: dict, after: dict) -> dict:
+    """Each surface a state has that the one before it has not, once, and the body its face is on.
+
+    Only the surfaces two states can be compared by (`_surface_key`): a cone or a freeform is left out.
+    """
+    held = {_surface_key(before, f) for f in before["faces"]}
+    added: dict[tuple, str] = {}
+    for face in after["faces"]:
+        key = _surface_key(after, face)
+        if key is not None and key not in held:
+            added.setdefault(key, face)
+    return {
+        "surfaces": [_surface_of(after, f) for f in added.values()],
+        "bodies": [_body_of_face(after, f) for f in added.values()],
+    }
+
+
 def _face_maker(seed: dict, before: dict, history: list[tuple[str, dict, dict]]) -> str | None:
     """The earlier feature that made exactly the seed faces' surfaces and nothing else, or None.
 
@@ -1089,7 +1122,8 @@ def _circular(layout: object, value: object, values: _Values) -> dict:
     if layout != "circular":
         return {}
     axis = _dict(_dict(_dict(value).get("axis")).get("resolved"))
-    spacing, sv = _tagged(_dict(_dict(value).get("angular")).get("spacing"))
+    angular = _dict(_dict(value).get("angular"))
+    spacing, sv = _tagged(angular.get("spacing"))
     sv = _dict(sv) if spacing == "span" else {}
     origin, direction = _vec(axis.get("origin")), _vec(axis.get("direction"))
     return {
@@ -1098,6 +1132,8 @@ def _circular(layout: object, value: object, values: _Values) -> dict:
         "count_param": values.parameter(sv.get("count"))[0],
         "angle": values.number(sv.get("span")),
         "angle_param": values.parameter(sv.get("span"))[0],
+        # On which sides of the seed the copies stand; None where cadmpeg did not read it.
+        "sides": _tagged(angular.get("sides"))[0],
     }
 
 
@@ -2147,7 +2183,9 @@ def translate(doc: dict) -> dict:
     """The reader's internal record shape for a CADIR 11 document (see the module docstring)."""
     design, geometry, model = _dict(doc.get("design")), _dict(doc.get("geometry")), _dict(doc.get("model"))
     values = _Values(_list(design.get("parameters")))
-    entities = {e.get("id"): _entity(e) for e in _list(design.get("sketch_entities")) if isinstance(e, dict)}
+    entities = {
+        e.get("id"): _entity(e, values) for e in _list(design.get("sketch_entities")) if isinstance(e, dict)
+    }
     loops: dict[str, list[list[dict]]] = {}
     topologies: dict[str, dict] = {}
     states = _States(design, geometry)
@@ -2215,6 +2253,8 @@ def translate(doc: dict) -> dict:
                 record["definition"]["solid"] = left == "solid"
             if record["definition"].get("definition") == "revolve" and len(record["outputs"]) == 1:
                 record["definition"]["output_shape"] = _body_shape(after, record["outputs"][0])
+            if record["definition"].get("definition") == "pattern":
+                record["definition"]["added"] = _added_surfaces(before, after)
             if record["definition"].get("definition") == "pattern" and _dict(
                 record["definition"].get("faces")
             ):

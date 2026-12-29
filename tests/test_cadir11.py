@@ -1287,6 +1287,7 @@ def test_a_circular_pattern_of_faces_reads_its_axis_count_angle_and_the_surface_
     assert (p.axis_origin, p.axis_direction) == ((0.0, 1.5, 0.0), (0.0, 1.0, 0.0))
     assert (p.count, p.count_param, p.angle_param) == (4, "d8", "d9")
     assert p.angle_rad == pytest.approx(2 * math.pi)
+    assert p.sides == "one"
     ((surface,),) = [p.seed_face_surfaces]
     assert surface["kind"] == "plane" and "inside" in surface
     assert p.seed_face_bodies == ("f3d:brep:entity#1",)
@@ -1728,3 +1729,28 @@ def test_fillet_edges_name_the_body_each_lies_on_in_the_input_state():
     ]
     op = parse_cadir(doc).features[1].edge_op
     assert op.edge_bodies == ("f3d:brep:entity#1", "f3d:brep:entity#1")
+
+
+@pytest.mark.parametrize("height_in", ["text", "options"])
+def test_a_sketch_text_is_read_with_its_words_font_and_height(height_in):
+    """CADIR 11 states a text's words and style and no place; its height is in either of two spots."""
+    text = {"content": "A1", "font": "Arial", "angle": literal(0.5)}
+    height = {"f3d:text_height": {"kind": "length", "value": param(8)}} if height_in == "options" else {}
+    if height_in == "text":
+        text["height"] = param(8)
+    record = {
+        "id": eid("t9"),
+        "sketch": SKETCH,
+        "definition": {"kind": "defined", "value": {"form": {"kind": "text", "value": {"text": text}}}},
+        "native_options": height,
+    }
+    doc = document([sketch_feature()], [record], parameters=[parameter(8, "d8", 6.75)])
+    (entity,) = [e for e in parse_cadir(doc).sketches[SKETCH].entities if e.kind == "text"]
+    assert entity.geometry == {
+        "kind": "text",
+        "text": "A1",
+        "font": "Arial",
+        "height": 6.75,
+        "height_param": "d8",
+        "angle": 0.5,
+    }

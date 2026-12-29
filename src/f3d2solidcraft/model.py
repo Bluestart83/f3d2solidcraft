@@ -360,6 +360,14 @@ class Pattern:
     # A face seed: the timeline item of the earlier feature whose only new surfaces are the seed
     # faces' (CADIR 11 states), the feature to repeat where the engine will not repeat the faces.
     seed_face_maker: int | None = None
+    # On which sides of the seed the copies stand (CADIR 11 `sides`: one | symmetric | against |
+    # reverse), None where the file is not read on it.
+    sides: str | None = None
+    # The plane, cylinder and sphere surfaces the file's state after the pattern has and its state
+    # before does not, and the body each is on: where the copies stand, to check the rebuilt ones by.
+    # None where the file gives no state after it.
+    new_surfaces: tuple[dict, ...] | None = None
+    new_surface_bodies: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)

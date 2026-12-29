@@ -4,9 +4,9 @@ from __future__ import annotations
 
 import math
 
-from f3d2solidcraft.engine import CommandRefused
+from f3d2solidcraft.engine import CommandRefused, roll_back
 from f3d2solidcraft.mappers import Context, Unsupported, definition, register
-from f3d2solidcraft.mappers.faces import found_faces
+from f3d2solidcraft.mappers.faces import _same_surface, found_faces
 from f3d2solidcraft.mappers.outputs import name_outputs
 from f3d2solidcraft.mappers.params import named_length
 from f3d2solidcraft.model import Feature
@@ -81,6 +81,85 @@ def map_pattern(feature: Feature, ctx: Context) -> tuple[str, list[str]] | list[
     )
 
 
+# How near a whole turn a pattern's angle is one, in radians: copies all round have no side.
+TURN_DUST = 1e-9
+
+
+def _spreads(feature: Feature) -> list[dict]:
+    """The parameters that put a circular pattern's copies on the sides the file says, or every way
+    they could stand where it does not say.
+
+    `solid.pattern.circular` runs from the seed one way (`right`, its default) or both (`center`);
+    with an even count one side takes the extra copy, and `reversed` picks which.
+    """
+    pattern = feature.pattern
+    if pattern.form != "circular" or abs(abs(pattern.angle_rad) - 2 * math.pi) <= TURN_DUST:
+        return [{}]
+    even = round(pattern.count) % 2 == 0
+    both = [{"alignment": "center"}, *([{"alignment": "center", "reversed": True}] if even else [])]
+    if pattern.sides == "one":
+        return [{}]
+    if pattern.sides == "symmetric":
+        return both
+    if pattern.sides is None:
+        return [{}, *both]
+    raise Unsupported(f"this circular pattern stands its copies on {pattern.sides!r}, which is not read")
+
+
+def _misplaced(feature: Feature, ctx: Context, out: dict) -> int:
+    """How many surfaces of the file's copies no face of the bodies this pattern left lies on."""
+    from f3d2solidcraft.mappers.components import holder_of, world_transform
+
+    pattern = feature.pattern
+    left = set(ctx.engine.body_names())
+    bodies = [b for b in (out.get("created_bodies") or []) + (out.get("changed_bodies") or []) if b in left]
+    faces = [
+        face for b in dict.fromkeys(bodies) for face in ctx.engine.query("model.faces", {"body": b})["faces"]
+    ]
+    return sum(
+        not any(_same_surface(wanted, f, world_transform(ctx, holder_of(ctx, body) or "")) for f in faces)
+        for wanted, body in zip(pattern.new_surfaces, pattern.new_surface_bodies)
+    )
+
+
+def _repeat(feature: Feature, ctx: Context, command: str, params: dict, warnings: list[str]) -> dict:
+    """Run a pattern and check its copies stand where the file's do.
+
+    A pattern whose spread the reader did not carry was built one-sided and reported exact with its
+    copies in the wrong place: a private design's legs at -70, 0 and 70 degrees came out at 0, 70 and
+    140, with the same number of bodies and faces. So the surfaces the file's state gains with the
+    pattern must each be one of the rebuilt bodies' (`Pattern.new_surfaces`), whatever its form. Where
+    the file does not say on which sides the copies stand, the way that passes this check is the
+    file's; with no state to check by, it is refused rather than assumed.
+    """
+    pattern = feature.pattern
+    ways = _spreads(feature)
+    if len(ways) > 1 and not pattern.new_surfaces:
+        raise Unsupported(
+            "the file does not say on which sides of its seed this circular pattern stands its "
+            f"{round(pattern.count)} copies, and gives no surface of them to tell it by"
+        )
+    if not pattern.new_surfaces:
+        return ctx.engine.execute(command, {**params, **ways[0]})
+    depth, timeline = ctx.engine.undo_depth(), ctx.engine.timeline_ids()
+    astray = 0
+    for way in ways:
+        out = ctx.engine.execute(command, {**params, **way})
+        astray = _misplaced(feature, ctx, out)
+        if not astray:
+            if pattern.sides is None and len(ways) > 1:
+                stands = "both sides" if way else "one side"
+                warnings.append(
+                    f"the copies stand on {stands} of the seed: read off the surfaces the file has after it"
+                )
+            return out
+        roll_back(ctx.engine, depth, timeline)
+    raise Unsupported(
+        f"{astray} of the {len(pattern.new_surfaces)} surfaces the file has after this pattern are on no "
+        "face of the rebuilt copies, so they do not stand where Fusion's do"
+    )
+
+
 def _mirror(feature: Feature, ctx: Context) -> list[str]:
     """Mirror the seed bodies about the plane CADIR 11 resolves, joined to them or not.
 
@@ -107,7 +186,7 @@ def _mirror(feature: Feature, ctx: Context) -> list[str]:
         "name": feature.name,
     }
     warnings: list[str] = []
-    out = ctx.engine.execute("solid.mirror", params)
+    out = _repeat(feature, ctx, "solid.mirror", params, warnings)
     name_outputs(feature, ctx, out, warnings)
     return warnings
 
@@ -183,7 +262,7 @@ def _of_features(feature: Feature, ctx: Context) -> list[str]:
         }
         command = "solid.pattern.circular"
     try:
-        out = ctx.engine.execute(command, params)
+        out = _repeat(feature, ctx, command, params, warnings)
     except CommandRefused as exc:
         raise Unsupported(
             f"{command} refused to repeat {', '.join(next(iter(seed.values())))}: {exc.message}"
@@ -227,7 +306,7 @@ def _circular_faces(feature: Feature, ctx: Context) -> tuple[str, list[str]] | l
     }
     warnings: list[str] = []
     try:
-        out = ctx.engine.execute("solid.pattern.circular", params)
+        out = _repeat(feature, ctx, "solid.pattern.circular", params, warnings)
     except CommandRefused as exc:
         maker = pattern.seed_face_maker
         if maker is None or not ctx.timeline_of.get(maker):
@@ -237,7 +316,7 @@ def _circular_faces(feature: Feature, ctx: Context) -> tuple[str, list[str]] | l
         names = ctx.engine.timeline_names()
         made = [names[e] for e in ctx.timeline_of[maker] if e in names]
         params = {**{k: v for k, v in params.items() if k not in ("faces", "body")}, "features": made}
-        out = ctx.engine.execute("solid.pattern.circular", params)
+        out = _repeat(feature, ctx, "solid.pattern.circular", params, warnings)
         warnings.append(
             f"the engine would not repeat the faces ({exc.message}); the feature that made exactly those "
             f"faces, {', '.join(made)}, is repeated instead"

@@ -1,7 +1,11 @@
 """A mirror or circular pattern that copies features: the engine repeats those features by name."""
 
+import math
+
+import pytest
+
 from f3d2solidcraft.engine import Engine
-from f3d2solidcraft.mappers import MAPPERS, Context
+from f3d2solidcraft.mappers import MAPPERS, Context, Unsupported
 from f3d2solidcraft.mappers.pattern import map_pattern
 from f3d2solidcraft.model import Design, Feature, Pattern
 
@@ -147,3 +151,77 @@ def test_features_that_alone_built_a_body_are_repeated_as_that_body(tools, tmp_p
         bodies = eng.measure()["bodies"]
     assert len(bodies) == 3 and len({round(b["volume_mm3"], 3) for b in bodies}) == 1
     assert "every feature that made" in " ".join(warnings)
+
+
+def _turned_box(degrees: float) -> dict:
+    """The far face of a 4 mm box standing at x 10 to 14, turned about Z: what the file's state has."""
+    a = math.radians(degrees)
+    return {
+        "kind": "plane",
+        "origin": (14.0 * math.cos(a), 14.0 * math.sin(a), 1.0),
+        "normal": (math.cos(a), math.sin(a), 0.0),
+    }
+
+
+def _three_boxes(tools, tmp_path, sides, at):
+    """A box patterned to three over 140 degrees, checked by the faces the file has at `at`: where
+    the boxes stand, in degrees, and what the mapper said."""
+    pattern = Pattern(
+        form="circular",
+        pattern_kind="resolved",
+        seed_kind="features",
+        seed_bodies=(),
+        seed_features=(30,),
+        axis_origin=(0.0, 0.0, 0.0),
+        axis_direction=(0.0, 0.0, 1.0),
+        count=3.0,
+        angle_rad=math.radians(140.0),
+        sides=sides,
+        new_surfaces=None if at is None else tuple(_turned_box(d) for d in at),
+        new_surface_bodies=() if at is None else ("c",) * len(at),
+    )
+    copies = Feature(
+        ordinal=2,
+        name="C-Pattern1",
+        tag="C-Pattern",
+        definition_kind="pattern",
+        suppressed=False,
+        outputs=(),
+        pattern=pattern,
+    )
+    design = Design(source="", parameters=[], sketches={}, features=[BOSS, copies], bodies=[])
+    with Engine(tools.solidcraft_cli, [tmp_path]) as eng:
+        eng.new_design()
+        eng.execute("solid.box", {"length": "4 mm", "width": "2 mm", "height": "2 mm", "corner": [10, -1, 0]})
+        ctx = Context(eng, design, {}, {}, {}, {}, {})
+        ctx.timeline_of[30] = tuple(eng.timeline_ids())
+        said = map_pattern(copies, ctx)
+        centres = [b["center_of_mass"] for b in eng.measure()["bodies"]]
+    return sorted(round(math.degrees(math.atan2(c[1], c[0]))) for c in centres), said
+
+
+@pytest.mark.parametrize(
+    ("sides", "at", "stand"),
+    [
+        ("one", (70, 140), [0, 70, 140]),
+        ("symmetric", (-70, 70), [-70, 0, 70]),
+        # Not read: the sides are those the file's own copies stand on.
+        (None, (70, 140), [0, 70, 140]),
+        (None, (-70, 70), [-70, 0, 70]),
+    ],
+)
+def test_the_copies_stand_on_the_sides_the_file_has_them(tools, tmp_path, sides, at, stand):
+    angles, said = _three_boxes(tools, tmp_path, sides, at)
+    assert angles == stand
+    assert ("read off the surfaces" in " ".join(said)) is (sides is None)
+
+
+def test_copies_that_do_not_stand_where_the_files_do_are_refused(tools, tmp_path):
+    """Same count of bodies and faces, another place: what was reported exact."""
+    with pytest.raises(Unsupported, match="do not stand where Fusion's do"):
+        _three_boxes(tools, tmp_path, "one", (-70, 70))
+
+
+def test_a_spread_the_file_does_not_state_and_nothing_tells_is_refused(tools, tmp_path):
+    with pytest.raises(Unsupported, match="does not say on which sides"):
+        _three_boxes(tools, tmp_path, None, None)
