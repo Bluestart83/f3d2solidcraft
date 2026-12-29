@@ -950,6 +950,7 @@ def _fillet(fid: str, v: dict, values: _Values, topologies: dict, before: dict) 
         group["radius"] = (
             {"kind": "constant", "radius": radius} if radius is not None else {"kind": size or "unknown"}
         )
+        group["parameter"] = values.parameter(sizev)[0]
         groups.append(group)
     return {"definition": "fillet", "groups": groups}
 

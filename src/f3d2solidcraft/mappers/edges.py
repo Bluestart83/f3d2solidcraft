@@ -333,6 +333,8 @@ def _declared(feature: Feature, ctx: Context) -> tuple[list[str] | None, str | N
     op = feature.edge_op
     if not op.edge_points or op.angle_rad is not None:
         return None, None
+    if op.edge_radii:
+        return _declared_radii(feature, ctx)
     per_body = _per_body(feature, ctx)
     if per_body is not None:
         return _declared_across(feature, ctx, per_body)
@@ -345,6 +347,81 @@ def _declared(feature: Feature, ctx: Context) -> tuple[list[str] | None, str | N
             pass
         return None, f"{exc}{_one_at_a_time(feature, ctx, body)}"
     return [f"{len(op.edge_points)} edges read from the file, with a point inside each one"], None
+
+
+# How near two edges' ends are the same corner, and an edge's middle the file's point on it, in mm.
+MEETING = 1e-4
+
+
+def _declared_radii(feature: Feature, ctx: Context) -> tuple[list[str] | None, str | None]:
+    """One fillet that gives each edge its own radius (`edge_radii`), as Fusion's sets of edges do.
+
+    One command and not one per radius: where edges of two radii meet, what is rounded first changes
+    the corner. The engine takes exactly the edges it is given then, and the file names every one.
+    """
+    op = feature.edge_op
+    if len(set(op.edge_bodies)) > 1:
+        raise Unsupported(f"a fillet of several radii on {len(set(op.edge_bodies))} bodies at once")
+    radii = [named_length(ctx, name, size) or f"{size} mm" for size, name in op.edge_radii]
+    points = [list(placed_point(ctx, point)) for point in op.edge_points]
+    body = _body_for(feature, ctx)
+    read = f"{len(radii)} edges read from the file, each with its own of {len(set(op.edge_radii))} radii"
+    try:
+        _round(ctx, body, points, radii, [range(len(points))])
+        return [read], None
+    except CommandRefused as exc:
+        refused = str(exc)
+    runs = _runs(ctx, body, points)
+    corners = [r for r in runs if len(r) > 1]
+    single = [i for r in runs if len(r) == 1 for i in r]
+    if not corners or len(corners) + bool(single) < 2:
+        return None, refused
+    try:
+        _round(ctx, body, points, radii, [*corners, *([single] if single else [])])
+    except CommandRefused as exc:
+        return None, f"{refused}; the edges that meet rounded first, then the others: {exc}"
+    return [
+        read,
+        f"built as {len(corners) + bool(single)} fillets, the edges that meet at a corner first: "
+        f"all in one was refused ({refused})",
+    ], None
+
+
+def _round(ctx: Context, body: str, points: list, radii: list[str], groups: list) -> None:
+    """One fillet for each group of edges, all or none."""
+    depth, timeline = ctx.engine.undo_depth(), ctx.engine.timeline_ids()
+    try:
+        for group in groups:
+            sizes = [radii[i] for i in group]
+            several = {"edge_radii": sizes} if len(set(sizes)) > 1 else {}
+            edges = {"edges": [points[i] for i in group], "body": body, "tangent_chain": False}
+            ctx.engine.execute("solid.fillet", {**edges, "radius": sizes[0], **several})
+    except CommandRefused:
+        roll_back(ctx.engine, depth, timeline)
+        raise
+
+
+def _runs(ctx: Context, body: str, points: list) -> list[list[int]]:
+    """The picked edges as runs that meet end to end, by their ends on the rebuilt body.
+
+    Two edges a hair apart are two runs: read on a private design, a wall set back by less than a
+    round's radius, where the engine refuses both edges in one fillet and takes them one run after
+    the other, for the volume and the face count of Fusion's own body.
+    """
+    drawn = ctx.engine.topology_of(body).get("edges") or []
+    ends = []
+    for point in points:
+        edge = min(drawn, key=lambda e: math.dist(e["mid"], point), default=None)
+        if edge is None or math.dist(edge["mid"], point) > MEETING:
+            return []
+        ends.append((edge["start"], edge["end"]))
+    runs: list[list[int]] = []
+    for i, own in enumerate(ends):
+        touching = [
+            r for r in runs if any(math.dist(a, b) <= MEETING for j in r for a in own for b in ends[j])
+        ]
+        runs = [r for r in runs if r not in touching] + [sorted(sum(touching, [i]))]
+    return runs
 
 
 def _per_body(feature: Feature, ctx: Context) -> dict[str, list[list[float]]] | None:

@@ -366,7 +366,7 @@ def _one_size(groups: list[dict]) -> dict | None:
     private design: two sets of two edges, both 2 mm), and one operation on all the edges is that
     feature. Groups whose edges sit in different history states are not merged.
     """
-    sizes = [{k: v for k, v in g.items() if k != "edges"} for g in groups]
+    sizes = [{k: v for k, v in g.items() if k not in ("edges", "parameter")} for g in groups]
     edges = [_dict(g.get("edges")) for g in groups]
     values = [_dict(e.get("value")) for e in edges]
     if any(s != sizes[0] for s in sizes) or any(e.get("kind") != "historical" for e in edges):
@@ -377,6 +377,27 @@ def _one_size(groups: list[dict]) -> dict | None:
         return None
     merged = {**values[0], "edges": [i for v in values for i in v["edges"]]}
     return {**sizes[0], "edges": {"kind": "historical", "value": merged}}
+
+
+def _several_radii(groups: list[dict], points: dict, bodies: dict) -> EdgeOp | None:
+    """A fillet whose edge groups have each their own constant radius, or None when one is not read.
+
+    Every edge must have its point and its radius: a fillet short of one is another fillet.
+    """
+    edges: list[tuple] = []
+    for group in groups:
+        named, radius = _dict(group.get("edges")), _dict(group.get("radius"))
+        value = _dict(named.get("value"))
+        ids, size = value.get("edges"), _number(radius.get("radius"))
+        known, owners = points.get(value.get("state"), {}), bodies.get(value.get("state"), {})
+        if named.get("kind") != "historical" or radius.get("kind") != "constant" or size is None:
+            return None
+        if not isinstance(ids, list) or not ids or any(i not in known for i in ids):
+            return None
+        edges += [(known[i], owners.get(i), (size, _name(group.get("parameter")))) for i in ids]
+    at, on, radii = zip(*edges)
+    owned = on if None not in on else ()
+    return EdgeOp("fillet", radii[0][0], None, len(at), at, edge_bodies=owned, edge_radii=radii)
 
 
 def _edge_op(
@@ -393,7 +414,8 @@ def _edge_op(
         return None
     group = groups[0] if len(groups) == 1 else _one_size(groups)
     if group is None:
-        return None  # several groups of different sizes at once: not mapped
+        # Several groups of different sizes at once.
+        return _several_radii(groups, points or {}, bodies or {}) if kind == "fillet" else None
     spec = _dict(group.get("spec"))
     edges = _dict(group.get("edges"))
     count = None

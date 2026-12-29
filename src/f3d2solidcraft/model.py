@@ -584,6 +584,9 @@ class EdgeOp:
     flip: bool = False
     value_param: str | None = None
     distance2_param: str | None = None
+    # A fillet of several radii at once: each edge's own, and the parameter that drives it, in the
+    # order of `edge_points`. Empty for one radius, which is `value`.
+    edge_radii: tuple[tuple[float, str | None], ...] = ()
 
 
 @dataclass(frozen=True)
