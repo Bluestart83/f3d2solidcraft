@@ -94,6 +94,8 @@ class Engine:
         # Bodies this engine has already been proved unable to measure, so no reading asks again.
         # `cli` accumulates them across its retries and the report names every one (section 98).
         self.unmeasurable: set[str] = set()
+        # How each feature of the timeline was made, by its id: what `repick_lost` makes it again with.
+        self.made: dict[int, tuple[str, dict]] = {}
         self.mutations = 0  # successful commands run, not undo steps (see undo_depth)
         self._proc: subprocess.Popen[str] | None = None
         self._lines: queue.Queue[str | None] = queue.Queue()
@@ -222,6 +224,12 @@ class Engine:
         """Run a command. One that changes the design is one undo step; a query (`expr.evaluate`) is none."""
         out = self.query(command, params)
         self.mutations += 1
+        if (
+            isinstance(out, dict)
+            and isinstance(out.get("feature"), int)
+            and not command.startswith("timeline.")
+        ):
+            self.made[out["feature"]] = (command, params or {})
         return out
 
     def new_design(self, name: str | None = None) -> None:
@@ -381,6 +389,15 @@ class Engine:
             int(f["id"]): str(f.get("name")) for f in design.get("timeline") or [] if f.get("id") is not None
         }
 
+    def timeline_errors(self) -> dict[int, tuple[str, str]]:
+        """The features the timeline shows as failed, in its order: id -> (name, what the engine says)."""
+        design = self.call("inspect_design", {"measure": False, "sketches": False})
+        return {
+            int(f["id"]): (str(f.get("name")), str(f["error"]))
+            for f in design.get("timeline") or []
+            if f.get("error")
+        }
+
     def undo(self) -> None:
         self.query("edit.undo")
 
@@ -407,6 +424,30 @@ class Engine:
             if proc.poll() is None:
                 proc.kill()
                 proc.wait()
+
+
+def repick_lost(engine: Engine) -> list[str]:
+    """Make again, in place, every feature that fails in the timeline; the names of those that build now.
+
+    For after a body goes that nothing should have depended on. SolidCraft 0.77.0 names a face after
+    the coincident face of another body, even one the feature was told to leave alone: read on a
+    private design, a sweep joined to one body gave it faces named after the reference beside it, a
+    chamfer kept those names for its edges, and deleting the reference lost them. The points the
+    chamfer picks by are still on the same edges, so the same command finds them again.
+    """
+    healed = []
+    for feature in list(engine.timeline_errors()):
+        still = engine.timeline_errors()  # making one again can cure the ones that build on it
+        if feature not in still or feature not in engine.made:
+            continue
+        command, params = engine.made[feature]
+        try:
+            engine.execute("timeline.redefine", {"feature": feature, "command": command, "params": params})
+        except CommandRefused:
+            continue  # it stays failed, and what reads the timeline next says so
+        if feature not in engine.timeline_errors():
+            healed.append(still[feature][0])
+    return healed
 
 
 def roll_back(engine: Engine, depth: int, timeline: list[int] | None = None) -> None:

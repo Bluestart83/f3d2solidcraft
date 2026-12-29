@@ -18,7 +18,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Self
 
-from f3d2solidcraft.engine import CommandRefused, Engine, EngineError
+from f3d2solidcraft.engine import CommandRefused, Engine, EngineError, repick_lost
 
 # How many questions one conversion may put to the oracle. **Questions, not seconds** — this was a
 # 60 s wall clock until spec section 130, and a wall clock makes the result of a conversion depend
@@ -530,12 +530,14 @@ class Oracle:
         """Delete the reference component, its bodies and its import feature.
 
         A no-op once it has succeeded, so a `try/finally` and a `with` block may guard the same
-        oracle without the second delete being refused.
+        oracle without the second delete being refused. A feature that had picked an edge or a face
+        under a name of the reference's loses it with the delete, and is made again (`repick_lost`).
         """
         if self._closed:
             return
         self.engine.execute("component.delete", {"component": self.component})
         self._closed = True
+        repick_lost(self.engine)
 
     @property
     def clock_exceeded(self) -> bool:

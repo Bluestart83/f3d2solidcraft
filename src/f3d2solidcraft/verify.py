@@ -40,6 +40,9 @@ class Verification:
     #: Mesh bodies of the conversion (a Fusion mesh base feature), left out of the pairing: a STEP
     #: export holds no mesh, so the original has nothing for them to match.
     meshes: list[str] = field(default_factory=list)
+    #: What the saved file shows when it is opened again and the conversion did not: a feature that
+    #: fails, a body gone or changed. The file is what the user gets, not the session it came from.
+    reopen_errors: list[str] = field(default_factory=list)
     rebuild_error: str | None = None
     rebuild_parameter: str | None = None  # None: the rebuild check had nothing to exercise
     #: Why no comparison was made at all. Not the same as a comparison that found something
@@ -57,6 +60,7 @@ class Verification:
             and not self.placements_lost
             and all(m.faces_equal for m in self.matched)
             and self.rebuild_error is None
+            and not self.reopen_errors
         )
 
 
@@ -84,6 +88,27 @@ def _measurable(rows: list[dict]) -> tuple[list[dict], list[str]]:
     """
     whole = [b for b in rows if b.get("faces") is not None]
     return whole, [b["name"] for b in rows if b.get("faces") is None]
+
+
+def check_reopened(engine: Engine, saved: Path, converted: list[dict]) -> list[str]:
+    """Open the saved design again and say what is not as it was saved; empty when all is.
+
+    It replaces the design in the session, so it is the last thing asked of the engine.
+    """
+    try:
+        engine.open(saved)
+    except CommandRefused as exc:
+        return [f"the saved file does not open: {exc.message}"]
+    said = [f"{name} fails: {error}" for name, error in engine.timeline_errors().values()]
+    before, _ = _measurable(converted)
+    after, _ = _measurable(engine.body_readings())
+    for body in before:
+        match = next((b for b in after if b["name"] == body["name"] and same_body(body, b)), None)
+        if match is None:
+            said.append(f"the body {body['name']!r} is not the one that was saved")
+        else:
+            after.remove(match)
+    return said
 
 
 def compare(original: list[dict], converted: list[dict]) -> Verification:

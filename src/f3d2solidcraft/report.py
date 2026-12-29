@@ -89,6 +89,7 @@ def summary(report: dict) -> str:
             f"  placements lost before saving: {sum(lost.values())} of {len(lost)} body(ies) "
             f"({', '.join(sorted(lost))})"
         )
+    lines += [f"  the saved file reopens otherwise: {said}" for said in v.get("reopen_errors") or []]
     if v.get("unverified"):
         lines.append(f"  not verified: {v['unverified']}")
     loose = report.get("sketches") or []
