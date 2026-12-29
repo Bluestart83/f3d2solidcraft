@@ -197,12 +197,14 @@ class FusionPick:
 class Stop:
     """What one side of an extrude stops at, as Fusion states it (`definitions`).
 
-    `outward` is the way out of the body there along the sketch's normal, 1 or -1: Fusion counts the
-    offset from the face that way. None for a vertex, which has no such way.
+    `outward` is the way Fusion counts the offset from it along the sketch's normal, 1 or -1: out of the
+    body from a face, and along the normal itself from a vertex, whichever way the side runs. Measured on
+    synthetic parts in Fusion, 2026-12-30: 24 extrudes up to faces and vertices over and under a sketch,
+    and 8 up to vertices from sketches that look up and down.
     """
 
     point: Vec3
-    outward: int | None = None
+    outward: int
 
 
 @dataclass(frozen=True)

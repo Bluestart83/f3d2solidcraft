@@ -417,7 +417,7 @@ def test_two_sides_that_stop_the_other_way_round_follow_each_its_own(tools, tmp_
         to_face_plane=((30.0, 0.0, 5.0), (0.0, 0.0, 1.0)),
         second_termination="to_face",
         second_to_face_plane=((55.0, 5.0, 26.0), (0.0, 0.0, 1.0)),
-        stops=(Stop((30.0, 0.0, 5.0)), Stop((55.0, 5.0, 26.0), 1)),
+        stops=(Stop((30.0, 0.0, 5.0), 1), Stop((55.0, 5.0, 26.0), 1)),
     )
     parameters = [("one", "Side1Offset", "0 mm", "mm", 0.0), ("two", "Side2Offset", "0 mm", "mm", 0.0)]
     with Engine(tools.solidcraft_cli, [tmp_path]) as eng:
@@ -430,11 +430,11 @@ def test_two_sides_that_stop_the_other_way_round_follow_each_its_own(tools, tmp_
             return box()["min"][2], box()["max"][2]
 
         assert limits() == pytest.approx((5.0, 26.0))
-        # Which way Fusion counts the offset from a vertex is not known: it is not followed.
+        # From a vertex it counts along the sketch's normal, though this side runs against it.
         eng.execute("parameters.change", {"name": "one", "expression": "1 mm"})
-        assert limits() == pytest.approx((5.0, 26.0))
+        assert limits() == pytest.approx((6.0, 26.0))
         eng.execute("parameters.change", {"name": "two", "expression": "2 mm"})
-        assert limits() == pytest.approx((5.0, 28.0))
+        assert limits() == pytest.approx((6.0, 28.0))
 
 
 def test_what_a_side_stops_at_is_kept_with_the_way_the_face_looks():
@@ -445,7 +445,7 @@ def test_what_a_side_stops_at_is_kept_with_the_way_the_face_looks():
     leaning = {**face, "outward_in_sketch": [0.0, 0.6, 0.8]}
     for entity, stop in (
         (face, Stop((1.0, 2.0, 5.0), -1)),
-        (corner, Stop((1.0, 2.0, 5.0))),
+        (corner, Stop((1.0, 2.0, 5.0), 1)),
         (leaning, None),
         ({"type": "BRepFace", "point_in_sketch": [1.0, 2.0, 5.0]}, None),
     ):

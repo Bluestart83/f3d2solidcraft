@@ -890,7 +890,7 @@ def _stops(ours: Extrude, sides: list[dict], frame: Frame | None) -> tuple[Stop 
         if frame is None or termination != "to_face" or at is None:
             return None
         if kind == "BRepVertex":
-            return Stop(_lift(frame, at))
+            return Stop(_lift(frame, at), 1)
         if kind == "BRepFace" and out is not None and abs(abs(out[2]) - 1.0) <= AGREEMENT:
             return Stop(_lift(frame, at), 1 if out[2] > 0 else -1)
         return None

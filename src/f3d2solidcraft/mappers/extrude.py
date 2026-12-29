@@ -306,9 +306,9 @@ def _swapped(ctx: Context, feature: Feature) -> bool:
 def _reaching(ctx: Context, feature: Feature, extent: dict, swapped: bool, stated: bool) -> dict:
     """The extent with each side that stops at a flat face or a vertex told to stop there.
 
-    Fusion counts the offset the way the face looks, out of its body: read on six extrudes of four
-    private designs changed in Fusion, 0.5 mm runs on past a face that looks the way the side runs and
-    stops short of one that looks back at it. A vertex looks no way, and its offset is left out.
+    Fusion counts the offset out of the face's body, so a positive one runs on past a face that looks
+    the way the side runs and stops short of one that looks back at it; from a vertex it counts along
+    the sketch's normal (`Stop.outward`).
     """
     ex = feature.extrude
     reached = dict(extent)
