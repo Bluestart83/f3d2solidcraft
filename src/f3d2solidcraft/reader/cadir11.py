@@ -414,7 +414,7 @@ def _relation(relation: object, values: _Values) -> dict:
             defn["parameter"] = bound
         return defn
     if kind == "pattern":
-        return _pattern_relation(v)
+        return _pattern_relation(v, values)
     if kind == "native":
         operands = [_entity_of(o) for o in _list(v.get("operands"))]
         defn = {"kind": "native", "native_kind": v.get("kind"), "entities": [o for o in operands if o]}
@@ -458,7 +458,35 @@ def _angle(v: dict) -> dict:
     return {"kind": f"angle_{kind or 'unknown'}", "operands": value}
 
 
-def _pattern_relation(v: dict) -> dict:
+def _pattern_direction(spacing: object, direction: object, values: _Values, angular: bool) -> dict:
+    """One way a sketch pattern runs: how many, how far, and the names of the parameters that say so.
+
+    `spacing` is cadmpeg's word for what the amount is (`span`: from the first copy to the last). The
+    amount is in millimetres, or in degrees for one that turns.
+    """
+    how, sizes = _tagged(spacing)
+    sizes = _dict(sizes)
+    across = next((key for key in sizes if key != "count"), None)
+    amount, count = values.number(sizes.get(across)), values.number(sizes.get("count"))
+    toward, at = _tagged(direction)
+    turned = values.number(at) if toward == "angle" else None
+    line = at if isinstance(at, str) else _tagged(at)[1]
+    return {
+        "spacing": how,
+        "count": int(count) if count is not None else None,
+        "count_parameter": values.parameter(sizes.get("count"))[0],
+        "amount": math.degrees(amount) if angular and amount is not None else amount,
+        "amount_parameter": values.parameter(sizes.get(across))[0],
+        "angle": math.degrees(turned) if turned is not None else None,
+        "line": line if toward not in (None, "angle") and isinstance(line, str) else None,
+    }
+
+
+def _pattern_relation(v: dict, values: _Values) -> dict:
+    """A pattern drawn in a sketch: its seeds and copies, and what lays them out.
+
+    The parameters of `directions` are given by name; the `..._parameter` keys beside it, by id.
+    """
     layout, value = _tagged(v.get("layout"))
     spacing, amounts = _tagged(_dict(value).get("spacing"))
     pattern = {"seed": _list(v.get("seeds")), "instances": _list(v.get("instances")), "spacing": spacing}
@@ -466,6 +494,14 @@ def _pattern_relation(v: dict) -> dict:
         bound = _dimension(dimension)
         if isinstance(bound, str):
             pattern[f"{key}_parameter"] = bound
+    if layout == "circular":
+        pattern["center"] = _operand(_dict(value).get("center"))
+        pattern["directions"] = [_pattern_direction(_dict(value).get("spacing"), None, values, True)]
+    else:
+        pattern["directions"] = [
+            _pattern_direction(_dict(d).get("spacing"), _dict(d).get("direction"), values, False)
+            for d in _list(_dict(value).get("directions"))
+        ]
     return {"kind": f"{layout or 'unknown'}_pattern", "pattern": pattern}
 
 

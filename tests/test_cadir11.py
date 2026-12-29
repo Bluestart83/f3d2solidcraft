@@ -1817,3 +1817,35 @@ def test_an_extrude_whose_target_is_not_read_ends_where_the_files_walls_do():
     # Walls that end at a slant have no one end, and a side the file reads is left alone.
     assert ended((1.0, 2.0), cylinder) == cylinder
     assert ended((1.0, 1.0), {"kind": "blind", "length": 9.0}) == {"kind": "blind", "length": 9.0}
+
+
+def _pattern_of(layout: dict) -> dict:
+    relation = {"kind": "pattern", "value": {"seeds": [eid("c1:0")], "layout": layout, "instances": []}}
+    listed = [parameter(8, "d8", 3.0, SKETCH_F, 0), parameter(9, "d9", math.tau, SKETCH_F)]
+    doc = document([sketch_feature()], constraints=[constraint(1, relation)], parameters=listed)
+    (pattern,) = parse_cadir(doc).sketches[SKETCH].constraints
+    return pattern.definition["pattern"]
+
+
+def test_a_circular_sketch_pattern_keeps_its_centre_its_count_and_its_turn():
+    spacing = {"kind": "span", "value": {"count": param(8), "span": param(9)}}
+    center = {"kind": "frame", "value": "origin"}
+    pattern = _pattern_of({"kind": "circular", "value": {"center": center, "spacing": spacing}})
+    assert pattern["center"] == {"kind": "frame", "frame": "origin"}
+    (turn,) = pattern["directions"]
+    assert (turn["spacing"], turn["count"], turn["count_parameter"]) == ("span", 3, "d8")
+    assert turn["amount"] == pytest.approx(360.0) and turn["amount_parameter"] == "d9"
+
+
+def test_a_rectangular_sketch_pattern_keeps_each_way_it_runs():
+    across = {"kind": "span", "value": {"count": literal(2), "span": literal(12.0)}}
+    ways = [
+        {"direction": {"kind": "angle", "value": literal(math.pi / 2)}, "spacing": across},
+        {"direction": {"kind": "entity", "value": eid("c2:0")}, "spacing": across},
+    ]
+    pattern = _pattern_of({"kind": "linear", "value": {"directions": ways}})
+    assert "center" not in pattern
+    first, second = pattern["directions"]
+    assert (first["count"], first["amount"], first["count_parameter"]) == (2, 12.0, None)
+    assert first["angle"] == pytest.approx(90.0) and first["line"] is None
+    assert second["angle"] is None and second["line"] == eid("c2:0")
