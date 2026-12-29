@@ -469,7 +469,9 @@ def _size(e: SketchEntity) -> float | None:
 # more than one place could be it, is placed as a reference without its parameter (`_reference`): its
 # value is right, but a parameter change would move whichever place was guessed.
 
-# How far a constrained curve may be from where the file has it, in mm, before it has moved.
+# How far a constrained curve may be from where the file has it, in mm, before it has moved: a tenth of
+# what two bodies may be apart and still be one (`fallback.same_body`), so that no sketch that passes can
+# make a body fail by itself.
 MOVED = 1e-3
 # How near a point of the file must sit to one of SolidCraft's to be that point, in sketch millimetres.
 POINT_TOLERANCE = 1e-6
@@ -481,9 +483,6 @@ JOINED = 1e-9
 MEASURE_TOLERANCE = 1e-5
 # How far from parallel two lines may be for a distance between them, as the sine of their angle.
 PARALLEL_TOLERANCE = 1e-9
-# How far, the same way, two lines may be from parallel where Fusion has a distance between them: its
-# solver leaves the lines it holds parallel that much out.
-NEARLY_PARALLEL = 1e-6
 
 # cadmpeg's kind of dimension -> the `type` `sketch.dimension` takes for it.
 _TYPES = {
@@ -745,15 +744,15 @@ def _line_angle(e: SketchEntity) -> float:
     return math.degrees(math.atan2(y1 - y0, x1 - x0)) % 180.0
 
 
-def _parallel(a: SketchEntity, b: SketchEntity, within: float = PARALLEL_TOLERANCE) -> bool | None:
-    """Whether two drawn lines are parallel, or None when one has no length."""
+def _parallel(a: SketchEntity, b: SketchEntity) -> bool | None:
+    """Whether two drawn lines are parallel (`PARALLEL_TOLERANCE`), or None when one has no length."""
     (ax0, ay0), (ax1, ay1) = _uv(a.geometry["start"]), _uv(a.geometry["end"])
     (bx0, by0), (bx1, by1) = _uv(b.geometry["start"]), _uv(b.geometry["end"])
     la, lb = math.dist((ax0, ay0), (ax1, ay1)), math.dist((bx0, by0), (bx1, by1))
     if la == 0.0 or lb == 0.0:
         return None
     sine = abs((ax1 - ax0) * (by1 - by0) - (ay1 - ay0) * (bx1 - bx0)) / (la * lb)
-    return sine <= within
+    return sine <= PARALLEL_TOLERANCE
 
 
 def _off_line(line: SketchEntity, at: tuple[float, float] | list[float]) -> float | None:
@@ -982,13 +981,18 @@ def _offset(
 
 
 def _made_parallel(ctx: Context, points: list[_Point], refs: list[_Ref]) -> list[_Ref]:
-    """What a distance between two lines measures, where they are only nearly parallel.
+    """What a distance between two lines measures, where they are parallel only to the file's rounding.
 
-    The engine takes it for an angle then. Fusion has a distance, so the lines are parallel to it: they
-    are held so, and the distance is measured from an end of the second.
+    A distance between two lines says they are parallel, and the engine takes one between lines that are
+    not, to the last digit, for an angle. So they are held parallel and the distance is measured from an
+    end of the second, where both its ends are that far from the first to what a dimension is checked to
+    (`MEASURE_TOLERANCE`); lines farther out are left for `_checked` to refuse.
     """
     lines = [r.entity for r in refs if r.entity is not None and r.entity.kind == "line"]
-    if len(lines) != 2 or _parallel(*lines) is not False or not _parallel(*lines, NEARLY_PARALLEL):
+    if len(lines) != 2 or _parallel(*lines) is not False:
+        return refs
+    off = [_off_line(lines[0], _uv(lines[1].geometry[end])) for end in ("start", "end")]
+    if None in off or abs(off[0] - off[1]) > MEASURE_TOLERANCE * max(1.0, *off):
         return refs
     end = _point_at(points, tuple(_uv(lines[1].geometry["start"])))
     if end is None or _constrain(ctx, "parallel", _PAIRED["parallel"], {"a": refs[0].id, "b": refs[1].id}):
@@ -1270,7 +1274,7 @@ def _draw_text(ctx: Context, e: SketchEntity) -> tuple[dict, list[str]]:
     )
     wide, tall = high[0] - low[0], high[1] - low[1]
     scale, off = fonts.scaled((low, high), side)
-    if off > fonts.OUTLINE_SHARE * max(u1 - u0, v1 - v0):
+    if off > fonts.OUTLINE_TOLERANCE:
         warnings.append(
             f"text {g['text']!r}: {params['font']} gives another outline here than in Fusion, "
             f"{wide * scale:.4g} x {tall * scale:.4g} mm against {u1 - u0:.4g} x {v1 - v0:.4g}"
@@ -1432,7 +1436,8 @@ def build_sketch(sketch: Sketch, name: str | None, ctx: Context) -> list[str]:
     if name is not None:
         params["name"] = name
     created = ctx.engine.execute("sketch.create", params)
-    linked = link_projected(ctx, sketch.id, frame, [e for e in drawable if e.derived])
+    linked, said = link_projected(ctx, sketch.id, frame, [e for e in drawable if e.derived])
+    warnings += said
     ctx.curve_ids.update({entity: (cid,) for entity, cid in linked.items()})
     # What a pattern makes is not drawn: its copies come from its seeds, once those are there.
     by_id = {e.id: e for e in sketch.entities}

@@ -16,6 +16,9 @@ from f3d2solidcraft.model import Frame, SketchEntity, Vec3
 SOURCE_TOLERANCE = 1e-7
 # How far from the length of its circle a closed edge may be and still be one, as a share.
 _ROUND = 1e-6
+# How far from 1 the cosine between two normals may be and the planes still be parallel: rounding, as a
+# point a metre along is then a thousandth of a millimetre off.
+_PARALLEL = 1e-12
 
 _Flat = tuple[float, float]
 
@@ -60,16 +63,17 @@ def link_projected(
 
     The file says that a curve is projected, rarely from what, so the source is found where it has to
     be: an edge of a rebuilt body, or a curve of an earlier sketch, whose projection on the plane is
-    that very curve; of several one above the other, the nearest to the plane. Linked, the curve
-    follows its source when a parameter moves it. One with no source found is left to the caller, who
-    draws it where the file has it.
+    that very curve. Linked, the curve follows its source when a parameter moves it. Of several one
+    above the other the file does not say which: the nearest to the plane is taken, and that is said. One
+    with no source found is left to the caller, who draws it where the file has it.
     """
     wanted = [(e, marks) for e in entities if (marks := _marks(e)) is not None]
     if not wanted:
-        return {}
+        return {}, []
     plane = _Plane(frame)
     sources = _edges(ctx, plane) + _curves(ctx, plane, sketch_id)
     linked: dict[str, str] = {}
+    chosen: list[str] = []
     for e, marks in wanted:
         near = [s for s in sources if _same(marks, s.marks)]
         if not near:
@@ -82,9 +86,15 @@ def link_projected(
         curves = made["created"]["curves"]
         if len(curves) == 1 and curves[0] not in linked.values():
             linked[e.id] = curves[0]
+            if max(s.height for s in near) - min(s.height for s in near) > SOURCE_TOLERANCE:
+                chosen.append(curves[0])
         else:
             ctx.engine.undo()
-    return linked
+    said = (
+        f"{len(chosen)} projected curve(s) ({', '.join(chosen)}) have several sources one above the other, "
+        "which the file does not tell apart: linked to the nearest to the plane"
+    )
+    return linked, [said] if chosen else []
 
 
 def link_point(ctx: Context, frame: Frame, at: _Flat) -> str | None:
@@ -144,7 +154,7 @@ def _curves(ctx: Context, plane: _Plane, sketch_id: str) -> list[_Source]:
             continue
         holder = holder_of(ctx, sid)
         other = _Plane(placed_frame(ctx, holder, sketch.frame) if holder is not None else sketch.frame)
-        if 1 - abs(sum(a * b for a, b in zip(plane.z, other.z))) > 1e-12:
+        if 1 - abs(sum(a * b for a, b in zip(plane.z, other.z))) > _PARALLEL:
             continue
         for e in sketch.entities:
             drawn, marks = ctx.curve_ids.get(e.id, ()), _marks(e)

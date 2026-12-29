@@ -11,7 +11,8 @@ from f3d2solidcraft.mappers.params import named_length, negated
 from f3d2solidcraft.model import SketchConstraint, SketchEntity
 
 KINDS = {"circular_pattern", "linear_pattern"}
-# How near a copy the engine makes must come to the file's, in mm, to be it.
+# How near a copy the engine makes must come to the file's, in mm, to be it: what a dimension of the
+# sketch is checked to (`sketch.MEASURE_TOLERANCE`), both being the rounding of a computed place.
 _COPY = 1e-5
 
 

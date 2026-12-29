@@ -92,7 +92,7 @@ def test_the_saved_caja_carries_its_extrude_distances_and_sketch_dimensions_as_p
     extrudes = [(feature, expression) for source, feature, expression in linked if "Extrude" in feature]
     assert len(extrudes) == 25, extrudes
     assert ("Latch Frame Extrude", "LatchFrameThickness") in extrudes
-    assert len([x for x in linked if x[0] == "sketch"]) == 34
+    assert len([x for x in linked if x[0] == "sketch"]) == 35
 
 
 def test_the_saved_mango_carries_its_sketch_dimensions_as_parameters(saved):
