@@ -460,10 +460,17 @@ def run(_context) -> None:
     if REQUEST["do"] == "list":
         print(json.dumps({"designs": sorted(f.name for f in files if f.fileExtension == "f3d")}))
         return
-    wanted = next((f for f in files if f.fileExtension == "f3d" and f.name == REQUEST["design"]), None)
-    if wanted is None:
-        print(json.dumps({"error": f"no design named {REQUEST['design']!r} in the active hub"}))
+    named = [f for f in files if f.fileExtension == "f3d" and f.name == REQUEST["design"]]
+    if len(named) > 1 and REQUEST.get("which") is None:
+        # The hub allows it, and only one of them is the file on disk: never picked in silence.
+        said = f"{len(named)} designs are named {REQUEST['design']!r}: add #1 to #{len(named)} to the name"
+        print(json.dumps({"error": said}))
         return
+    place = (REQUEST.get("which") or 1) - 1
+    if not 0 <= place < len(named):
+        print(json.dumps({"error": f"no design {place + 1} named {REQUEST['design']!r} in the active hub"}))
+        return
+    wanted = named[place]
     before = app.activeDocument
     document = app.documents.open(wanted, True)
     try:
@@ -472,6 +479,7 @@ def run(_context) -> None:
             "format": FORMAT,
             "version": VERSION,
             "design": wanted.name,
+            "id": wanted.id,
             "fusion": app.version,
             **_definitions(design),
         }
@@ -511,6 +519,12 @@ def answer_of(reply: str) -> dict:
     return json.loads(told["message"].strip().splitlines()[-1])
 
 
+def split_name(design: str) -> tuple[str, int | None]:
+    """A design's name and which of its namesakes is meant (`name#2`), or None for the only one."""
+    name, mark, number = design.rpartition("#")
+    return (name, int(number)) if mark and number.isdigit() and name else (design, None)
+
+
 def ask(request: dict, timeout: float) -> dict:
     hello = {
         "protocolVersion": "2025-06-18",
@@ -542,7 +556,11 @@ def wait_until_closed(names: list[str], timeout: float, patience: float) -> None
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     what = parser.add_mutually_exclusive_group(required=True)
-    what.add_argument("--design", action="append", help="a design's name in the active hub; repeatable")
+    what.add_argument(
+        "--design",
+        action="append",
+        help="a design's name in the active hub, name#2 for the second of that name; repeatable",
+    )
     what.add_argument("--list", action="store_true", help="print the names of the active hub's designs")
     parser.add_argument("--out", type=Path, help="folder the <design>.definitions.json files go to")
     parser.add_argument("--timeout", type=float, default=1800.0, help="seconds to wait for one script")
@@ -555,11 +573,12 @@ def main() -> int:
         parser.error("--design needs --out")
     args.out.mkdir(parents=True, exist_ok=True)
     failed = False
-    for name in args.design:
-        wait_until_closed(args.design, args.timeout, args.patience)
+    asked = [split_name(d) for d in args.design]
+    for name, which in asked:
+        wait_until_closed([n for n, _ in asked], args.timeout, args.patience)
         target = args.out.resolve() / f"{name}.definitions.json"
         try:
-            told = ask({"do": "export", "design": name, "out": str(target)}, args.timeout)
+            told = ask({"do": "export", "design": name, "which": which, "out": str(target)}, args.timeout)
         except RuntimeError as exc:
             told = {"error": str(exc)}
         failed = failed or "error" in told

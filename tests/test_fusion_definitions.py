@@ -66,3 +66,10 @@ def test_every_item_of_a_timeline_is_listed_once_groups_opened(script):
     group = List([one(1), one(2)])
     group.isGroup = True
     assert [i.index for i in script._items(List([one(0), group, one(3), one(2)]))] == [0, 1, 2, 3]
+
+
+def test_a_design_is_named_with_its_place_among_its_namesakes(script):
+    assert script.split_name("Part") == ("Part", None)
+    assert script.split_name("Part#2") == ("Part", 2)
+    # A number sign of the name's own is no place.
+    assert script.split_name("Part #A") == ("Part #A", None)
