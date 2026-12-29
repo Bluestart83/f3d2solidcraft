@@ -192,3 +192,45 @@ def test_a_loft_shaped_by_guides_is_refused_by_the_guides(corpus_design):
 def test_the_loft_is_reachable_from_the_definition_and_not_only_from_the_english_tag():
     """`Solevación` never matches the tag table, so the definition is the route that matters (§82)."""
     assert BY_DEFINITION["loft"] is MAPPERS["Loft"]
+
+
+def test_the_corners_of_an_outline_meet_a_circle_spaced_as_along_the_outline(tools, tmp_path):
+    """Fusion's way, read off the ruled face of a private loft: the first corner straight out from the
+    middle, the others along the circle as they are along the outline. SolidCraft's own is by direction.
+    """
+    from f3d2solidcraft.mappers import Context
+    from f3d2solidcraft.mappers.loft import _corner_connectors, map_loft
+    from f3d2solidcraft.mappers.sketch import build_sketch
+    from f3d2solidcraft.model import BoundaryUse, Design, Feature, Frame, Loft, LoftSection, RegionPick
+
+    corners = [(-3.0, -1.0), (3.0, -1.0), (3.0, 1.0), (-3.0, 1.0)]
+    sides = tuple(
+        SketchEntity(f"s{i}", "line", False, {"start": dict(zip("uv", a)), "end": dict(zip("uv", b))})
+        for i, (a, b) in enumerate(zip(corners, corners[1:] + corners[:1]))
+    )
+    ring = SketchEntity("c", "circle", False, {"center": {"u": 0.0, "v": 0.0}, "radius": 2.0})
+    up, along = (0.0, 0.0, 1.0), (1.0, 0.0, 0.0)
+    sketches = {
+        "r": Sketch("r", Frame((0.0, 0.0, 0.0), up, along), (ring,), (), ()),
+        "o": Sketch("o", Frame((0.0, 0.0, 10.0), up, along), sides, (), ()),
+    }
+    sections = (
+        LoftSection("sketch", "r", (RegionPick("r", (BoundaryUse("c"),)),)),
+        LoftSection("sketch", "o", (RegionPick("o", tuple(BoundaryUse(e.id) for e in sides)),)),
+    )
+    loft = Loft(sections, "none", 0, "new_body", False, True, False, False)
+    feature = Feature(2, "Loft1", "Loft", "loft", False, ("b",), loft=loft)
+    with Engine(tools.solidcraft_cli, [tmp_path]) as eng:
+        eng.new_design()
+        ctx = Context(eng, Design("", [], sketches, [feature], []), {}, {}, {}, {}, {})
+        for sid in ("r", "o"):
+            build_sketch(sketches[sid], sid, ctx)
+        connectors = _corner_connectors(ctx, sections)
+        status, _said = map_loft(feature, ctx)
+        (body,) = eng.measure()["bodies"]
+    first = math.atan2(-1.0, -3.0) / (2 * math.pi) % 1.0
+    # The rectangle's 16 mm outline: 6 along, 2 up, 6 back.
+    wanted = [(first + run / 16) % 1.0 for run in (0, 6, 8, 14)]
+    assert [on_circle["at"] for on_circle, _ in connectors] == pytest.approx(wanted)
+    assert [corner["at"] for _, corner in connectors] == [0, 0, 0, 0]
+    assert status == "inferred" and body["volume_mm3"] > 0
