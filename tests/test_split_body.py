@@ -3,6 +3,7 @@
 import pytest
 from test_cadir11 import _xyz, body, document, feature, fid, picked
 
+from f3d2solidcraft.engine import Engine
 from f3d2solidcraft.mappers import Context, Unsupported
 from f3d2solidcraft.mappers.bodies import map_split_body
 from f3d2solidcraft.model import BodyOp, Design, Feature
@@ -108,12 +109,19 @@ def test_a_split_by_an_origin_plane_reads_that_plane():
 
 
 class _Engine:
-    def __init__(self, created):
-        self.created, self.calls = created, []
+    def __init__(self, created, place="on"):
+        self.created, self.place, self.calls = created, place, []
 
     def execute(self, command, params):
         self.calls.append((command, params))
         return {"changed_bodies": ["Body1"], "created_bodies": self.created}
+
+    def query(self, command, params):
+        assert (command, params) == (
+            "inspect.classify_points",
+            {"body": "Body1", "points": [[2.0, 0.0, 5.0]]},
+        )
+        return {"results": [{"class": self.place}]}
 
 
 def _run(engine, pieces=(("b1", (2.0, 0.0, 5.0)), ("b2", (2.0, 0.0, -5.0))), names=None):
@@ -140,7 +148,7 @@ def _run(engine, pieces=(("b1", (2.0, 0.0, 5.0)), ("b2", (2.0, 0.0, -5.0))), nam
     return map_split_body(feature, ctx), ctx
 
 
-def test_the_target_keeps_its_name_on_its_own_piece_and_the_new_piece_takes_the_other_id():
+def test_the_new_piece_takes_the_other_id_and_no_fixed_point_is_given():
     engine = _Engine(["Body2"])
     warnings, ctx = _run(engine)
     ((command, params),) = engine.calls
@@ -148,10 +156,30 @@ def test_the_target_keeps_its_name_on_its_own_piece_and_the_new_piece_takes_the_
     assert params == {
         "body": "Body1",
         "plane": {"origin": [0.0, 0.0, 1.0], "normal": [0.0, 0.0, 1.0]},
-        "keep_name_at": [2.0, 0.0, 5.0],
         "name": "Split1",
     }
     assert warnings == [] and ctx.body_names == {"b1": "Body1", "b2": "Body2"}
+
+
+def test_the_ids_follow_the_pieces_when_the_engine_keeps_the_name_on_the_other_one():
+    _, ctx = _run(_Engine(["Body2"], place="outside"))
+    assert ctx.body_names == {"b1": "Body2", "b2": "Body1"}
+
+
+def test_a_split_survives_a_body_that_outgrows_the_point_it_was_read_at(tools, tmp_path):
+    """On the engine: a 10 mm box split at 4 mm, then grown to 14 mm: both pieces are still there."""
+    with Engine(tools.solidcraft_cli, [tmp_path]) as engine:
+        engine.new_design("split")
+        engine.execute("parameters.add", {"name": "high", "expression": "10 mm"})
+        engine.execute("solid.box", {"length": 10, "width": 10, "height": "high", "body_name": "Body1"})
+        _, ctx = _run(engine, pieces=(("b1", (5.0, 0.0, 0.0)), ("b2", (5.0, 0.0, 10.0))))
+        sizes = {b["name"]: b["volume_mm3"] for b in engine.body_readings()}
+        assert sizes[ctx.body_names["b1"]] == pytest.approx(100.0)
+        assert sizes[ctx.body_names["b2"]] == pytest.approx(900.0)
+        engine.execute("parameters.change", {"name": "high", "expression": "14 mm"})
+        assert engine.timeline_errors() == {}
+        sizes = {b["name"]: b["volume_mm3"] for b in engine.body_readings()}
+        assert sizes[ctx.body_names["b2"]] == pytest.approx(1300.0)
 
 
 def test_a_split_whose_pieces_are_not_two_with_a_point_each_is_refused_before_any_command():

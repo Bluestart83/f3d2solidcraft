@@ -52,10 +52,12 @@ def map_split_body(feature: Feature, ctx: Context) -> list[str]:
     """Split one body along a plane with `solid.split_body`, each piece under the file's body id.
 
     CADIR 11 resolves the target body and the plane (a datum plane's frame or an origin plane), and
-    the state after the split gives each body it leaves with a point of it off the plane. The target
-    keeps its id in Fusion, so the engine is told to keep the body's name on the piece holding that
-    point (`keep_name_at`), and the piece it creates takes the other id. A split that leaves more
-    than two bodies is refused: which created piece is which id is not settled by a name kept.
+    the state after the split gives each body it leaves with a point of it off the plane. The engine
+    keeps the body's name on a piece of its own choice, the larger, and which piece holds the target's
+    point says which id each name stands for. It is not told where to keep the name (`keep_name_at`):
+    that is a fixed point, which a changed parameter can leave outside every piece, and the split then
+    fails with all that follows it. A split that leaves more than two bodies is refused: two points
+    do not name three pieces.
     """
     op = _recipe(feature, "split")
     if op.tool_kind != "plane":
@@ -86,14 +88,16 @@ def map_split_body(feature: Feature, ctx: Context) -> list[str]:
         {
             "body": name,
             "plane": {"origin": list(at), "normal": [t - a for t, a in zip(tip, at)]},
-            "keep_name_at": list(placed_point(ctx, points[target])),
             "name": feature.name,
         },
     )
     created = list(out.get("created_bodies") or [])
     if len(created) != 1:
         raise Unsupported(f"the split of {name!r} made {len(created)} new bodies where the file has one")
-    ctx.body_names[others[0]] = created[0]
+    asked = {"body": name, "points": [list(placed_point(ctx, points[target]))]}
+    (place,) = ctx.engine.query("inspect.classify_points", asked)["results"]
+    kept = place["class"] != "outside"
+    ctx.body_names[target], ctx.body_names[others[0]] = (name, created[0]) if kept else (created[0], name)
     ctx.orphan_bodies = ()
     return []
 
