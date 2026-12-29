@@ -28,6 +28,8 @@ from f3d2solidcraft.model import (
     Parameter,
     RegionPick,
     Sketch,
+    SketchConstraint,
+    SketchDimension,
     SketchEntity,
     StandsOn,
 )
@@ -627,3 +629,98 @@ def test_a_body_the_step_reads_off_is_settled_by_fusions_own_measure(fusion, set
     }
     said = settle_by_fusion(v, original, converted, [body])
     assert v.ok is settled and bool(said) is settled
+
+
+def _line_shape(a, b) -> dict:
+    return {"type": "SketchLine", "start": list(a), "end": list(b)}
+
+
+def _point_shape(x, y) -> dict:
+    return {"type": "SketchPoint", "at": [x, y]}
+
+
+def _constrained(constraints, held=(), dimensions=()) -> tuple[Sketch, list[str]]:
+    """A square with a point of its own on one side and an arc, given Fusion's constraints."""
+
+    def point(name, x, y):
+        return SketchEntity(name, "point", False, {"position": {"u": x, "v": y}})
+
+    arc = {"center": {"u": 5.0, "v": 5.0}, "radius": 2.0, "start_angle": 0.0, "end_angle": math.pi}
+    entities = [
+        *_square("a", 0, 0, 10),
+        point("p", 4.0, 0.0),
+        point("q", 0.0, 0.0),
+        point("q2", 0.0, 0.0),
+        SketchEntity("arc", "arc", False, arc),
+    ]
+    typed = (SketchDimension("distance", "d3", {}),)
+    sketch = dataclasses.replace(_sketch("a", *entities), constraints=tuple(held), typed_dimensions=typed)
+    design = _design(_extrude(), [sketch])
+    record = {**_plane(0, "Esquisse1"), "constraints": constraints, "dimensions": list(dimensions)}
+    laid = definitions.overlay(design, _sidecar({"profiles": []}, planes=[record]))
+    return laid.sketches["a"], [w for w in laid.warnings if "constraint" in w]
+
+
+SIDE = _line_shape((10.0, 0.0), (0.0, 0.0))  # `a0`, drawn the other way round
+
+
+def test_a_constraint_only_fusion_has_joins_the_files_own():
+    arc = {"type": "SketchArc", "centre": [5.0, 5.0], "radius": 2.0, "start": [3.0, 5.0], "end": [7.0, 5.0]}
+    across = _line_shape((10.0, 0.0), (10.0, 10.0))
+    sketch, said = _constrained(
+        [
+            {"type": "CoincidentConstraint", "point": _point_shape(4.0, 0.0), "entity": SIDE},
+            {"type": "CoincidentConstraint", "point": _point_shape(4.0, 0.0), "entity": {"type": "origin"}},
+            {"type": "TangentConstraint", "curveOne": arc, "curveTwo": SIDE},
+            {
+                "type": "SymmetryConstraint",
+                "entityOne": SIDE,
+                "entityTwo": across,
+                "symmetryLine": _line_shape((0.0, 10.0), (0.0, 0.0)),
+            },
+            {"type": "HorizontalConstraint", "line": SIDE},
+        ]
+    )
+    assert said == []
+    assert [c.definition for c in sketch.constraints] == [
+        {"kind": "coincident", "entities": ["p", "a0"]},
+        {
+            "kind": "coincident_loci",
+            "loci": [{"kind": "entity", "entity": "p"}, {"kind": "frame", "frame": "origin"}],
+        },
+        {"kind": "tangent", "first": "arc", "second": "a0"},
+        {
+            "kind": "symmetric",
+            "first": {"kind": "entity", "entity": "a0"},
+            "second": {"kind": "entity", "entity": "a1"},
+            "axis": "a3",
+        },
+        {"kind": "horizontal", "entity": "a0"},
+    ]
+
+
+def test_a_constraint_the_file_has_is_not_added_twice_whichever_entity_comes_first():
+    held = [SketchConstraint("tangent", {"kind": "tangent", "first": "a0", "second": "a1"})]
+    across = _line_shape((10.0, 0.0), (10.0, 10.0))
+    sketch, _ = _constrained([{"type": "TangentConstraint", "curveOne": across, "curveTwo": SIDE}], held)
+    assert list(sketch.constraints) == held
+
+
+def test_a_constraint_on_an_entity_the_file_has_twice_or_not_is_left_out_and_counted():
+    sketch, said = _constrained(
+        [
+            # Two points lie there: which of them it holds is not told.
+            {"type": "CoincidentConstraint", "point": _point_shape(0.0, 0.0), "entity": SIDE},
+            {"type": "HorizontalConstraint", "line": _line_shape((1.0, 1.0), (2.0, 1.0))},
+            # Not one of the kinds read: neither added nor counted as missed.
+            {"type": "OffsetConstraint"},
+        ]
+    )
+    assert sketch.constraints == ()
+    assert len(said) == 1 and "2 constraint(s)" in said[0]
+
+
+def test_a_dimension_fusion_only_measures_is_marked_driven():
+    driven = {"type": "SketchLinearDimension", "driving": False, "parameter": "d3"}
+    assert _constrained([], dimensions=[driven])[0].typed_dimensions[0].driven
+    assert not _constrained([], dimensions=[{**driven, "driving": True}])[0].typed_dimensions[0].driven

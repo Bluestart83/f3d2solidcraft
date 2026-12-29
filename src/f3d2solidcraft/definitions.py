@@ -26,6 +26,8 @@ from f3d2solidcraft.model import (
     LoftSection,
     Revolve,
     Sketch,
+    SketchConstraint,
+    SketchEntity,
     StandsOn,
 )
 
@@ -191,6 +193,51 @@ class _Overlay:
             self.sketches[sid] = dataclasses.replace(sketch, entities=entities)
             said = f"the place of {len(placed)} text(s)"
             self.features[place] = dataclasses.replace(self.features[place], from_fusion=(said,))
+
+    # --- constraints and dimensions
+
+    def constrain(self, record: dict) -> None:
+        """Add to a sketch the constraints Fusion has and the file has not, and which dimensions it drives.
+
+        cadmpeg types some of them only: the corners a fillet leaves on the lines it rounds are points on
+        curves it does not give. An entity is the file's by its shape, one for one; a constraint on any
+        other is left out and counted.
+        """
+        sid = self.sketch_of.get(record["index"])
+        if sid is None:
+            return
+        sketch = self.sketches[sid]
+        held = {_same_constraint(c.kind, c.definition) for c in sketch.constraints}
+        added, missed = [], 0
+        for theirs in record.get("constraints") or []:
+            if theirs.get("type") not in _CONSTRAINTS:
+                continue
+            read = _constraint(sketch, theirs)
+            if read is None:
+                missed += 1
+                continue
+            key = _same_constraint(read["kind"], read)
+            if key not in held:
+                held.add(key)
+                added.append(SketchConstraint(read["kind"], read))
+        driven = {
+            d["parameter"]
+            for d in record.get("dimensions") or []
+            if d.get("driving") is False and d.get("parameter")
+        }
+        dimensions = tuple(
+            dataclasses.replace(d, driven=True) if d.parameter in driven and not d.foreign else d
+            for d in sketch.typed_dimensions
+        )
+        if missed:
+            self.warnings.append(
+                f"definitions: {missed} constraint(s) of sketch {record.get('name')} are on entities the file "
+                "does not have one for one, and are left out"
+            )
+        if added or dimensions != sketch.typed_dimensions:
+            self.sketches[sid] = dataclasses.replace(
+                sketch, constraints=(*sketch.constraints, *added), typed_dimensions=dimensions
+            )
 
     # --- what the sketches stand on
 
@@ -472,6 +519,113 @@ class _Overlay:
         return dataclasses.replace(feature, loft=loft), [f"the profiles of {taken} section(s)"]
 
 
+# Fusion's constraints by the members each is on. An offset and a pattern are kept to the file's own.
+_CONSTRAINTS = {
+    "CoincidentConstraint": ("coincident", "point", "entity"),
+    "MidPointConstraint": ("midpoint", "point", "midPointCurve"),
+    "SymmetryConstraint": ("symmetric", "entityOne", "entityTwo"),
+    "TangentConstraint": ("tangent", "curveOne", "curveTwo"),
+    "PerpendicularConstraint": ("perpendicular", "lineOne", "lineTwo"),
+    "ParallelConstraint": ("parallel", "lineOne", "lineTwo"),
+    "CollinearConstraint": ("collinear", "lineOne", "lineTwo"),
+    "ConcentricConstraint": ("concentric", "entityOne", "entityTwo"),
+    "EqualConstraint": ("equal", "curveOne", "curveTwo"),
+    "HorizontalConstraint": ("horizontal", "line", None),
+    "VerticalConstraint": ("vertical", "line", None),
+}
+_ORIGIN = "origin"
+
+
+def _constraint(sketch: Sketch, theirs: dict) -> dict | None:
+    """One of Fusion's constraints as the record the reader gives for the file's own, or None."""
+    kind, one, two = _CONSTRAINTS[theirs["type"]]
+    first = _found(sketch, theirs.get(one))
+    second = _found(sketch, theirs.get(two)) if two is not None else None
+    if first is None or (two is not None and (second is None or first == second)):
+        return None
+    if kind in ("horizontal", "vertical"):
+        return {"kind": kind, "entity": first} if first != _ORIGIN else None
+    if kind == "coincident":
+        if _ORIGIN in (first, second):
+            return {"kind": "coincident_loci", "loci": [_locus(first), _locus(second)]}
+        return {"kind": kind, "entities": [first, second]}
+    if kind == "symmetric":
+        axis = _found(sketch, theirs.get("symmetryLine"))
+        if axis in (None, _ORIGIN):
+            return None
+        return {"kind": kind, "first": _locus(first), "second": _locus(second), "axis": axis}
+    if _ORIGIN in (first, second):
+        return None
+    if kind == "midpoint":
+        return {"kind": kind, "point": first, "entity": second}
+    return {"kind": kind, "first": first, "second": second}
+
+
+def _locus(entity: str) -> dict:
+    return {"kind": "frame", "frame": _ORIGIN} if entity == _ORIGIN else {"kind": "entity", "entity": entity}
+
+
+def _same_constraint(kind: str, definition: dict) -> tuple:
+    """What makes two records one constraint: the entities it is on, whichever comes first."""
+
+    def named(value) -> str:
+        if isinstance(value, dict):
+            return str(value.get("entity") or value.get("frame") or value.get("kind"))
+        return str(value)
+
+    axis = definition.get("axis")
+    on = [definition[k] for k in ("first", "second", "point", "entity") if definition.get(k) is not None]
+    on += [*(definition.get("entities") or ()), *(definition.get("loci") or ())]
+    return kind, axis, frozenset(named(v) for v in on)
+
+
+def _found(sketch: Sketch, shape: dict | None) -> str | None:
+    """The file's entity of this shape, `origin` for the sketch's own, or None for none or several."""
+    if shape is None:
+        return None
+    if shape.get("type") == _ORIGIN:
+        return _ORIGIN
+    alike = [e.id for e in sketch.entities if _alike(e, shape)]
+    return alike[0] if len(alike) == 1 else None
+
+
+def _alike(entity: SketchEntity, shape: dict) -> bool:
+    g = entity.geometry
+
+    def at(point, wanted) -> bool:
+        return (
+            bool(point)
+            and wanted is not None
+            and math.dist((float(point["u"]), float(point["v"])), wanted) <= AGREEMENT
+        )
+
+    kind = shape.get("type")
+    if kind == "SketchPoint":
+        return entity.kind == "point" and at(g.get("position"), shape.get("at"))
+    ends = shape.get("start"), shape.get("end")
+    if kind == "SketchLine":
+        return entity.kind == "line" and any(
+            at(g["start"], a) and at(g["end"], b) for a, b in (ends, ends[::-1])
+        )
+    if kind not in ("SketchCircle", "SketchArc") or entity.kind != kind.removeprefix("Sketch").lower():
+        return False
+    if not at(g["center"], shape.get("centre")):
+        return False
+    if abs(float(g["radius"]) - (shape.get("radius") or 0.0)) > AGREEMENT:
+        return False
+    if kind == "SketchCircle":
+        return True
+    turns = [float(g[k]) for k in ("start_angle", "end_angle")]
+    drawn = [
+        {
+            "u": float(g["center"]["u"]) + float(g["radius"]) * math.cos(t),
+            "v": float(g["center"]["v"]) + float(g["radius"]) * math.sin(t),
+        }
+        for t in turns
+    ]
+    return any(at(drawn[0], a) and at(drawn[1], b) for a, b in (ends, ends[::-1]))
+
+
 def _dot(a, b) -> float:
     return sum(x * y for x, y in zip(a, b))
 
@@ -666,6 +820,8 @@ def overlay(design: Design, data: dict) -> Design:
         laid.sketch(record)
     for record in data.get("features") or []:
         laid.feature(record)
+    for record in data.get("sketches") or []:
+        laid.constrain(record)
     # After the features: what a sketch stands on can be an extrude only Fusion states whole.
     for record in data.get("sketches") or []:
         laid.stand(record)

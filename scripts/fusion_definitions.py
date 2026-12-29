@@ -1,6 +1,7 @@
 """Export what Fusion itself says of a design's features, as a sidecar JSON.
 
-It covers extrudes, revolves, lofts, sweeps, patterns and sketch texts.
+It covers extrudes, revolves, lofts, sweeps and patterns, and each sketch's texts, constraints,
+dimensions and what it stands on.
 
 cadmpeg leaves some definitions opaque (a profile pick, the face an extrude stops at, a sketch text).
 The running Fusion app gives them all through its API, so this writes them beside the .f3d for
@@ -369,6 +370,78 @@ def _feature(feature) -> dict:
     return out
 
 
+# The members of a constraint or a dimension that are entities of the sketch, by their API names.
+_MEMBERS = (
+    "point",
+    "entity",
+    "pointOne",
+    "pointTwo",
+    "pointThree",
+    "entityOne",
+    "entityTwo",
+    "symmetryLine",
+    "midPointCurve",
+    "line",
+    "lineOne",
+    "lineTwo",
+    "curve",
+    "curveOne",
+    "curveTwo",
+    "circle",
+    "arc",
+)
+
+
+def _drawn(entity, sketch) -> dict | None:
+    """A sketch entity as its shape in the sketch's own coordinates, by which it is found in the file."""
+    kind = _type(entity)
+    if kind is None or not kind.startswith("Sketch"):
+        return None
+    out = {"type": kind}
+    if entity == _try(lambda: sketch.originPoint):
+        return {"type": "origin"}
+    for key, read in (
+        ("at", lambda: _mm(entity.geometry)[:2]),
+        ("start", lambda: _mm(entity.startSketchPoint.geometry)[:2]),
+        ("end", lambda: _mm(entity.endSketchPoint.geometry)[:2]),
+        ("centre", lambda: _mm(entity.centerSketchPoint.geometry)[:2]),
+        ("radius", lambda: entity.radius * _CM),
+    ):
+        value = _try(read)
+        if value is not None:
+            out[key] = value
+    if kind == "SketchPoint":
+        # Several points can lie on one place: the curves this one ends or centres tell it apart.
+        curves = _collection(_try(lambda: entity.connectedEntities))
+        out["of"] = [_drawn(c, sketch) for c in curves if _type(c) != "SketchPoint"]
+    return out
+
+
+def _members(record, sketch) -> dict:
+    found = {m: _drawn(_try(lambda m=m: getattr(record, m)), sketch) for m in _MEMBERS}
+    return {k: v for k, v in found.items() if v is not None}
+
+
+def _constraints(sketch) -> list[dict]:
+    return [
+        {"type": _type(c), **_members(c, sketch)}
+        for c in _collection(_try(lambda: sketch.geometricConstraints))
+    ]
+
+
+def _dimensions(sketch) -> list[dict]:
+    return [
+        {
+            "type": _type(d),
+            "driving": _try(lambda d=d: d.isDriving),
+            "parameter": _try(lambda d=d: d.parameter.name),
+            "expression": _try(lambda d=d: d.parameter.expression),
+            **_members(d, sketch),
+        }
+        for d in _collection(_try(lambda: sketch.sketchDimensions))
+    ]
+
+
 def _box(box) -> list[float] | None:
     return _try(lambda: [v * _CM for v in (box.minPoint.x, box.minPoint.y, box.maxPoint.x, box.maxPoint.y)])
 
@@ -477,6 +550,8 @@ def _definitions(design) -> dict:
                         "curves": _try(lambda e=entity: e.sketchCurves.count),
                         "on": on,
                         "texts": texts,
+                        "constraints": _constraints(entity),
+                        "dimensions": _dimensions(entity),
                     }
                 )
             elif record["type"] in _EXPORTED:
