@@ -7,7 +7,8 @@ from f3d2solidcraft.mappers import Context
 from f3d2solidcraft.mappers.params import add_parameters, follows
 from f3d2solidcraft.mappers.planes import map_work_plane
 from f3d2solidcraft.mappers.shell import map_shell
-from f3d2solidcraft.model import Design, Feature, Frame, Parameter, Shell
+from f3d2solidcraft.mappers.sketch import build_sketch
+from f3d2solidcraft.model import Design, Feature, Frame, Parameter, Shell, Sketch, SketchEntity
 
 
 def _context(eng, feature, parameter):
@@ -93,3 +94,32 @@ def test_a_feature_that_owns_one_name_twice_follows_it(tools):
     assert follows(ctx, feature, "Radius", 3.0, "mm") == "Round"
     assert follows(ctx, feature, "Radius", 2.0, "mm") == "fusion_d3"
     assert follows(ctx, feature, "Radius", 4.0, "mm") is None, "two names of one value"
+
+
+def test_a_plane_and_the_sketch_on_it_share_one_parameter(tools):
+    """Its offset restates a name of the designer's; written out in both, they would part at a change."""
+    parameters = [
+        Parameter("Wall", "2 mm", "", "mm", 2.0),
+        Parameter("d1", "Wall + 3 mm", "AlongDistance", "mm", 5.0),
+        Parameter("d2", "Wall * 2", "AlongDistance", "mm", 4.0),
+    ]
+    frame = Frame(origin=(0.0, 0.0, 5.0), normal=(0.0, 0.0, 1.0), u_axis=(1.0, 0.0, 0.0))
+    line = {"start": {"u": 0.0, "v": 0.0}, "end": {"u": 4.0, "v": 0.0}}
+    sketch = Sketch(
+        id="s",
+        frame=frame,
+        entities=(SketchEntity("l", "line", False, line),),
+        profiles=(),
+        constraints=(),
+        lifted_by=(("d1", 5.0),),
+    )
+    design = Design(source="", parameters=parameters, sketches={"s": sketch}, features=[], bodies=[])
+    with Engine(tools.solidcraft_cli) as eng:
+        eng.new_design()
+        ctx = Context(eng, design, {}, {}, {}, {}, {})
+        add_parameters(ctx)
+        build_sketch(sketch, "s", ctx)
+        assert ctx.param_names["d1"] == "fusion_d1"
+        assert ctx.param_names["d2"] == "Wall * 2", "written in one place, so as the designer wrote it"
+        eng.execute("parameters.change", {"name": "fusion_d1", "expression": "9 mm"})
+        assert eng.query("sketch.inspect", {"sketch": "s"})["plane"]["origin"][2] == pytest.approx(9)

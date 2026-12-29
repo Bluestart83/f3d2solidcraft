@@ -7,7 +7,7 @@ import re
 
 from f3d2solidcraft.engine import CommandRefused
 from f3d2solidcraft.mappers import Context
-from f3d2solidcraft.model import Feature, Parameter
+from f3d2solidcraft.model import Design, Feature, Parameter
 
 _MODEL_NAME = re.compile(r"^d\d+$")
 _WORD = re.compile(r"\b[A-Za-z_][A-Za-z0-9_]*\b")
@@ -183,6 +183,16 @@ def _inlined(parameters: list[Parameter]) -> set[str]:
     return reaching | aliases
 
 
+def _shared(design: Design) -> set[str]:
+    """The model parameters written in more than one place: a plane's offset, for the plane and for each
+    sketch that stands on it.
+
+    Restated in each, a formula could only be changed place by place, where Fusion has one value: it
+    stays a parameter, with its formula.
+    """
+    return {name.removeprefix("-") for s in design.sketches.values() for name, _ in s.lifted_by}
+
+
 def _evaluated(ctx: Context, expression: str) -> dict:
     """What the engine computes for an expression, shaped as `parameters.add` answers, or refused.
 
@@ -215,7 +225,7 @@ def add_parameters(ctx: Context) -> list[str]:
     # The recovered ones are plain lengths, so they go first and the loop below needs no pass to
     # discover that the rest depend on them.
     parameters = recovered + list(ctx.design.parameters)
-    inlined = _inlined(parameters)
+    inlined = _inlined(parameters) - _shared(ctx.design)
     names = {p.name: solidcraft_name(p.name) for p in parameters}
     pending = list(parameters)
     errors: dict[str, str] = {}
