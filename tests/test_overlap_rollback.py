@@ -30,7 +30,7 @@ def test_the_first_extrude_is_gone_before_the_measured_regions_are_built(monkeyp
     engine = _Engine()
     built = []
 
-    def checked(ctx, params, operation, overlap=True):
+    def checked(ctx, feature, params, extent, operation, overlap=True):
         engine.timeline.append(10 + len(built))
         built.append(list(params["profiles"]))
         return {"created_bodies": [f"Body{len(built)}"]}, ("overlaps Body1" if len(built) == 1 else None)

@@ -253,6 +253,71 @@ def _extent(ctx: Context, feature: Feature) -> tuple[dict, list[str]]:
     return extent, warnings
 
 
+def _owned(ctx: Context, feature: Feature, role: str) -> str | None:
+    """The engine's name for the one parameter of this feature that fills a role, or None."""
+    owned = [p.name for p in ctx.design.parameters if p.name in feature.parameters and p.role == role]
+    return ctx.param_names.get(owned[0]) if len(owned) == 1 else None
+
+
+def _followed(ctx: Context, feature: Feature, extent: dict) -> list[dict]:
+    """The same extent written to follow what Fusion's does, most first, and as it stands last.
+
+    An extrude up to a face stops at the face itself, not at the distance it lies at today; its taper
+    and its offset past the face are the parameters Fusion keeps for them, which are there at zero too.
+    The engine may take one and not the other, so each is offered with and without the tapers.
+    """
+    ex = feature.extrude
+    reach = {k: v for k, v in extent.items() if k != "start_offset"}
+    reached = dict(extent)
+    sides = (
+        ("distance", "to", "to_offset", ex.termination, ex.to_face_plane, "Side1Offset"),
+        ("distance2", "to2", "to_offset2", ex.second_termination, ex.second_to_face_plane, "Side2Offset"),
+    )
+    for distance, to, offset, termination, plane, role in sides:
+        point = _face_on(ctx, plane) if termination == "to_face" and plane and distance in reach else None
+        if point is not None and "start_offset" not in extent:
+            del reached[distance]
+            reached |= {to: point, **({"extend_to_face": True} if to == "to" else {})}
+        if to in reached and (past := _owned(ctx, feature, role)) is not None:
+            reached[offset] = past
+    tapers = {"taper": _owned(ctx, feature, "TaperAngle"), "taper2": _owned(ctx, feature, "Side2TaperAngle")}
+    tapers = {k: v for k, v in tapers.items() if v is not None and (k == "taper" or "distance2" in reached)}
+    ways = [{**reached, **tapers}, reached, {**extent, **tapers}, extent]
+    return [w for i, w in enumerate(ways) if w not in ways[:i]]
+
+
+def _face_on(ctx: Context, plane) -> list[float] | None:
+    """A point of the largest face the one rebuilt body has in a plane, or None for no body or several."""
+    from f3d2solidcraft.mappers.components import holder_of, world_transform
+    from f3d2solidcraft.mappers.faces import _same_surface
+
+    wanted = {"kind": "plane", "origin": plane[0], "normal": plane[1]}
+    live = set(ctx.engine.body_names())
+    found = []
+    for body, name in {n: (b, n) for b, n in ctx.body_names.items() if n in live}.values():
+        placement = world_transform(ctx, holder_of(ctx, body) or "")
+        faces = ctx.engine.query("model.faces", {"body": name}).get("faces") or []
+        there = [f for f in faces if _same_surface(wanted, f, placement)]
+        if there:
+            found.append(max(there, key=lambda f: float(f.get("area") or 0.0)))
+    return list(found[0]["point"]) if len(found) == 1 else None
+
+
+def _run(ctx: Context, feature: Feature, params: dict, extent: dict) -> dict:
+    """The extrude, by the first way of writing its extent the engine takes (`_followed`)."""
+    rest = {k: v for k, v in params.items() if k not in extent}
+    ways = _followed(ctx, feature, extent)
+    if len(ways) == 1:
+        return ctx.engine.execute("solid.extrude", {**rest, **extent})
+    depth, timeline = ctx.engine.undo_depth(), ctx.engine.timeline_ids()
+    for way in ways[:-1]:
+        try:
+            return ctx.engine.execute("solid.extrude", {**rest, **way})
+        except CommandRefused:
+            roll_back(ctx.engine, depth, timeline)
+    return ctx.engine.execute("solid.extrude", {**rest, **ways[-1]})
+
+
 def _start_offset(ctx: Context, ex) -> tuple[str, list[str]]:
     """The offset the extrude starts at, as SolidCraft measures it: along the sketch normal.
 
@@ -1683,7 +1748,7 @@ def _join_misplaced(ctx: Context, target: str, reading: tuple[str, tuple[float, 
 
 
 def _extrude_checked(
-    ctx: Context, params: dict, operation: str, overlap: bool = True
+    ctx: Context, feature: Feature, params: dict, extent: dict, operation: str, overlap: bool = True
 ) -> tuple[dict, str | None]:
     """Run the extrude, and say whether the body it built proves the profile index was wrong.
 
@@ -1716,7 +1781,7 @@ def _extrude_checked(
         if operation == "new" and overlap
         else []
     )
-    out = ctx.engine.execute("solid.extrude", params)
+    out = _run(ctx, feature, params, extent)
     created_bodies = list(out.get("created_bodies") or [])
     # Only the bodies that have a volume. The engine reports one for a closed, consistently
     # oriented body and `None` for an open one, so reading every body's straight **crashed** this
@@ -1831,7 +1896,6 @@ def _from_faces(feature: Feature, ctx: Context) -> list[str]:
     face_bodies = {ctx.body_names.get(b) for b in ex.face_bodies}
     params = {
         "faces": points,
-        **extent,
         "direction": "negative" if ex.reversed else "positive",
         "operation": operation,
         "name": feature.name,
@@ -1844,7 +1908,7 @@ def _from_faces(feature: Feature, ctx: Context) -> list[str]:
         if not targets:
             raise no_target(ctx, operation)
         params["targets"] = targets
-    out = ctx.engine.execute("solid.extrude", params)
+    out = _run(ctx, feature, params, extent)
     name_outputs(feature, ctx, out, warnings)
     return warnings
 
@@ -1884,19 +1948,19 @@ def _from_fusion(feature: Feature, ctx: Context) -> list[str]:
         turned = along < 0
         params = {
             **selection.params,
-            **extent,
             "direction": "negative" if ex.reversed != turned else "positive",
             "operation": operation,
             "name": feature.name if number == 1 else f"{feature.name} ({number})",
             "touching": touching_for(feature),
         }
+        reach = dict(extent)
         if turned and "start_offset" in extent:
-            params["start_offset"] = negated(extent["start_offset"])
+            reach["start_offset"] = negated(extent["start_offset"])
         if operation != "new":
             params["targets"] = targets
         elif number > 1 and not several:
             params |= {"operation": "join", "targets": created[:1]}
-        out = ctx.engine.execute("solid.extrude", params)
+        out = _run(ctx, feature, params, reach)
         created += [b for b in out.get("created_bodies") or [] if b not in created]
         changed += [b for b in out.get("changed_bodies") or [] if b not in created and b not in changed]
         if out.get("warning"):
@@ -2152,7 +2216,9 @@ def map_extrude(feature: Feature, ctx: Context) -> list[str] | tuple[str, list[s
     # design: a new body Fusion made overlapping an earlier one, its region named by its six edges,
     # was sent to the measurement, which took two slivers beside it as well, and the state after it
     # in the file has the one region's eight faces.
-    out, wrong = _extrude_checked(ctx, params, _OPERATIONS[ex.op], overlap=not inferred and not named)
+    out, wrong = _extrude_checked(
+        ctx, feature, params, extent, _OPERATIONS[ex.op], overlap=not inferred and not named
+    )
     if wrong is None and reading is not None:
         wrong = _join_misplaced(ctx, targets_named[0], reading)
     if wrong is not None:
@@ -2189,7 +2255,7 @@ def map_extrude(feature: Feature, ctx: Context) -> list[str] | tuple[str, list[s
         # inside the finished body, so asking the trigger again would answer a measurement with a
         # heuristic. `_join_misplaced` stays — that one is itself a measurement against the
         # original, and it is the half that can still say these regions are wrong.
-        out, wrong = _extrude_checked(ctx, params, _OPERATIONS[ex.op], overlap=False)
+        out, wrong = _extrude_checked(ctx, feature, params, extent, _OPERATIONS[ex.op], overlap=False)
         if wrong is None and reading is not None:
             wrong = _join_misplaced(ctx, targets_named[0], reading)
         if wrong is not None:
