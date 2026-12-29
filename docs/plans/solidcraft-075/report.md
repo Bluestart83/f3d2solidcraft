@@ -121,6 +121,39 @@ A design counts here only when it is parametric end to end: no fallback and no f
 - Suite at `99e4fd7`: 434 passed, 153 skipped; with the upstream public files 582 passed, 5 skipped;
   ruff clean. Run on macOS under the limited account, not in the Docker bench.
 
+## Lot 5, second part (`4dfc0dc` to this commit)
+
+A design now counts as parametric end to end when it has no fallback, no failed feature, is verified,
+and its saved file reopens without errors. "Verified" changed with it: the saved file is opened again
+and compared (`check_reopened`), and a body with another number of faces than the original counts
+only when the distance measured between the two surfaces is at most 0.01 mm (`measure_shapes`).
+
+| Bench at `afd888d`, SolidCraft 0.77.0, cadmpeg main, 2026-12-29 | without sidecars | with Fusion's definition sidecars |
+|---|---|---|
+| designs with solids, end to end (of 30) | 11 | 14 |
+| features exact / inferred | 334 / 14 | 381 / 11 |
+| features fallback / failed / skipped | 202 / 1 / 6 | 158 / 1 / 6 |
+| bodies native / imported | 25 / 24 | 31 / 18 |
+| rows verified (of 35) | 30 | 28 |
+
+This does not say that every parameter drives what it drives in Fusion: `scripts/parameter_check.py`
+measures that, and only 4 designs passed it when this was written.
+
+- Form: rebuilt from its T-spline cage in SolidCraft's Form editor, and still editable there. Near a
+  pole the two programs smooth a cage differently (0.85 mm on the one design that has a form), so
+  control points are added and moved there; the body then lies within 0.0051 mm of the file's, 0.01 mm
+  asked. Refused past that. The patch and stitch behind it are now exact on that design, which stops
+  at an offset face SolidCraft 0.77.0 refuses, fixed upstream after that release (#41671).
+- A chamfer lost in a saved file was ours to handle: SolidCraft names faces after a coincident body, and
+  the reference body the converter deletes at the end was one. Features that fail then are made again.
+- Every timeline item cadmpeg gives no name has a row in the report.
+- A base feature that holds only sketches is skipped; one whose content was not read still fails.
+- Features own their parameters (cadmpeg's owner), a package whose root is a drawing is read from its
+  design, and a split or draft follows its datum plane.
+- Suite at `afd888d`: 538 passed, 153 skipped; with the public files 684 passed, 2 failed, 5 skipped.
+  The two failures were expected values that did not count the new parameter links, since updated.
+  At this commit only the plain suite was run: 619 passed, 153 skipped.
+
 ## Remaining fallbacks, by class
 
 - Correction (lot 4): the lot 3 report classed split body, draft, thread, sweep, surface patch and
