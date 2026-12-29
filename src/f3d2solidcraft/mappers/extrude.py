@@ -267,10 +267,11 @@ def _followed(ctx: Context, feature: Feature, extent: dict) -> list[dict]:
     The engine may take one and not the other, so each is offered with and without the tapers.
     """
     swapped = "distance" in extent and "distance2" in extent and _swapped(ctx, feature)
-    tapers = {
-        "taper2" if swapped else "taper": _owned(ctx, feature, "TaperAngle"),
-        "taper" if swapped else "taper2": _owned(ctx, feature, "Side2TaperAngle"),
-    }
+    slopes = (_owned(ctx, feature, "TaperAngle"), _owned(ctx, feature, "Side2TaperAngle"))
+    farther = _farther(ctx, feature, extent)
+    if farther is not None:
+        slopes = (slopes[farther], None)
+    tapers = dict(zip(("taper", "taper2"), slopes[::-1] if swapped else slopes))
     tapers = {k: v for k, v in tapers.items() if v is not None and (k == "taper" or "distance2" in extent)}
     ways = []
     for stated in (True, False):
@@ -279,6 +280,19 @@ def _followed(ctx: Context, feature: Feature, extent: dict) -> list[dict]:
             ways += [{**reached, **tapers}, reached]
     ways += [{**extent, **tapers}, extent]
     return [w for i, w in enumerate(ways) if w not in ways[:i]]
+
+
+def _farther(ctx: Context, feature: Feature, extent: dict) -> int | None:
+    """Which side is built, 0 or 1, where both limits lie ahead of the sketch, or None (`_between`).
+
+    It runs from the nearer limit to the farther one, which is the side whose face and whose taper it
+    follows: read on a private design, the taper of the nearer side changes nothing in Fusion.
+    """
+    ex = feature.extrude
+    if "start_offset" not in extent or ex.extent_kind != "two_sided" or ex.origin_kind == "offset":
+        return None
+    limits = [_limit_along(ctx, feature, second=s)[0] for s in (False, True)]
+    return limits.index(max(limits)) if min(limits) >= 0.0 else None
 
 
 def _swapped(ctx: Context, feature: Feature) -> bool:
@@ -305,13 +319,10 @@ def _reaching(ctx: Context, feature: Feature, extent: dict, swapped: bool, state
         (ex.second_termination, ex.second_to_face_plane, ex.stops[1], "Side2Offset"),
     )
     if "start_offset" in extent:
-        if ex.extent_kind != "two_sided" or ex.origin_kind == "offset":
+        farther = _farther(ctx, feature, extent)
+        if farther is None:
             return reached
-        # Built from the nearer limit to the farther one (`_between`): the farther can still be a face.
-        limits = [_limit_along(ctx, feature, second=s)[0] for s in (False, True)]
-        if max(limits) <= 0.0:
-            return reached
-        sides, swapped = (sides[limits.index(max(limits))],), False
+        sides = (sides[farther],)
     names = (("distance", "to", "to_offset"), ("distance2", "to2", "to_offset2"))
     for (distance, to, offset), side in zip(names, sides[::-1] if swapped else sides):
         termination, plane, stop, role = side
