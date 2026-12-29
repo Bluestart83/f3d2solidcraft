@@ -277,7 +277,7 @@ def _text(content, **more) -> SketchEntity:
 
 def _text_record(content, box) -> dict:
     layout = {"kind": "MultiLineTextDefinition", "horizontal": 0, "vertical": 0}
-    return {"text": content, "font": "Arial", "style": 0, "layout": layout, "outline_box": box}
+    return {"text": content, "font": "Arial", "style": 0, "layout": layout, "box": box}
 
 
 def test_a_text_stays_live_where_and_as_tall_as_fusion_draws_it(tools, tmp_path):

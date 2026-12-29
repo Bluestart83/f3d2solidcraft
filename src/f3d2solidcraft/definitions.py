@@ -164,7 +164,7 @@ class _Overlay:
                 for e in ours
                 if e.id not in placed
                 and _nfc(str(e.geometry.get("text"))) == _nfc(str(text.get("text")))
-                and text.get("outline_box")
+                and text.get("box")
             ]
             if not same:
                 continue
@@ -406,7 +406,7 @@ def _text(ours: dict, theirs: dict) -> dict:
         "height": ours.get("height") or theirs.get("height"),
         "bold": bool(style & 1),
         "italic": bool(style & 2),
-        "box": tuple(theirs["outline_box"]),
+        "box": tuple(theirs["box"]),
         "layout": layout.get("kind"),
         "align": {0: "left", 1: "center", 2: "right"}.get(layout.get("horizontal")),
         "vertical_align": {0: "top", 1: "middle", 2: "bottom"}.get(layout.get("vertical")),

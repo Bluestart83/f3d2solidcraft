@@ -966,7 +966,8 @@ def _draw_text(ctx: Context, e: SketchEntity) -> tuple[dict, list[str]]:
     g = e.geometry
     if g.get("box") is None:
         raise Unsupported("the file gives this text no place (see convert --definitions)")
-    if g.get("layout") != "MultiLineTextDefinition" or g.get("flipped"):
+    # A text made before Fusion had layouts gives none: it stands by itself, as a framed one does.
+    if g.get("layout") not in (None, "MultiLineTextDefinition") or g.get("flipped"):
         raise Unsupported(f"a text laid out as {g.get('layout')}, flipped: {bool(g.get('flipped'))}")
     if not g.get("text") or not g.get("height"):
         raise Unsupported("the file gives this text no words or no height")

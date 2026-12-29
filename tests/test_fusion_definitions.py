@@ -52,7 +52,7 @@ def test_a_property_fusion_raises_on_is_null_and_costs_nothing_else(script):
             raise RuntimeError("2 : InternalValidationError : fusionText")
 
     read = script._text(Text())
-    assert (read["text"], read["height"], read["angle"], read["outline_box"]) == ("A", 10.0, None, None)
+    assert (read["text"], read["height"], read["angle"], read["box"]) == ("A", 10.0, None, None)
 
 
 def test_every_item_of_a_timeline_is_listed_once_groups_opened(script):

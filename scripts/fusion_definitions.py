@@ -21,8 +21,6 @@ of a target or an axis is in the coordinates of the component that holds it, or 
 coordinates.
 """
 
-from __future__ import annotations
-
 import argparse
 import json
 import sys
@@ -34,6 +32,8 @@ FORMAT = "f3d2solidcraft.fusion-definitions"
 VERSION = 1
 MCP_URL = "http://127.0.0.1:27182/mcp"
 REQUEST = {}  # the host writes the request here before it sends this file to Fusion
+
+# No `from __future__` import here: Fusion runs this file after lines of its own.
 
 # FeatureOperations, and how far apart (cm) a curve and its polyline may be.
 _OPERATIONS = {0: "join", 1: "cut", 2: "intersect", 3: "new_body", 4: "new_component"}
@@ -338,8 +338,6 @@ def _box(box) -> list[float] | None:
 
 def _text(text) -> dict:
     definition = _try(lambda: text.definition)
-    outline = [s for s in (_strokes(c) for c in _collection(_try(lambda: text.asCurves()))) if s]
-    points = [p for s in outline for p in s]
     layout = {"kind": _type(definition)}
     for key, read in (
         ("corner", lambda: _mm(definition.cornerPoint)[:2]),
@@ -363,16 +361,8 @@ def _text(text) -> dict:
         "style": _try(lambda: text.textStyle),
         "flipped": [_try(lambda: text.isHorizontalFlip), _try(lambda: text.isVerticalFlip)],
         "layout": layout,
+        # The letters' own outline, not the frame: read on a private engraving, its edges in the body.
         "box": _box(_try(lambda: text.boundingBox)),
-        "outline_box": [
-            min(p[0] for p in points),
-            min(p[1] for p in points),
-            max(p[0] for p in points),
-            max(p[1] for p in points),
-        ]
-        if points
-        else None,
-        "outline_curves": len(outline),
     }
 
 
