@@ -380,11 +380,11 @@ def _declared_radii(feature: Feature, ctx: Context) -> tuple[list[str] | None, s
         _round(ctx, body, points, radii, [*corners, *([single] if single else [])])
     except CommandRefused as exc:
         return None, f"{refused}; the edges that meet rounded first, then the others: {exc}"
-    return [
-        read,
+    said = (
         f"built as {len(corners) + bool(single)} fillets, the edges that meet at a corner first: "
-        f"all in one was refused ({refused})",
-    ], None
+        f"all in one was refused ({refused})"
+    )
+    return [read, said], None
 
 
 def _round(ctx: Context, body: str, points: list, radii: list[str], groups: list) -> None:
