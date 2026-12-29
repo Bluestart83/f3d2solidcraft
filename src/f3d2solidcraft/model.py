@@ -25,6 +25,21 @@ class Parameter:
 
 
 @dataclass(frozen=True)
+class ProjectionSource:
+    """What Fusion says a projected curve or point comes from (`definitions`).
+
+    An edge or a vertex by a point on it, a planar face by a point on it and its normal, in component
+    coordinates; a curve of another sketch by that sketch's and that curve's ids in the file.
+    """
+
+    kind: str  # edge | vertex | face | curve
+    point: Vec3 | None = None
+    normal: Vec3 | None = None
+    sketch: str = ""
+    entity: str = ""
+
+
+@dataclass(frozen=True)
 class SketchEntity:
     id: str
     kind: str  # point | line | circle | arc | other cadmpeg kinds
@@ -33,6 +48,8 @@ class SketchEntity:
     # Fusion computes it from other geometry (a projected edge): it follows that source, not the
     # sketch's solver, and the geometry is where it was solved when the file was saved.
     derived: bool = False
+    # What a derived one comes from, where Fusion was asked; None where only the file speaks.
+    source: ProjectionSource | None = None
 
 
 @dataclass(frozen=True)

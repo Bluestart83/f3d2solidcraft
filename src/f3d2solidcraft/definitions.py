@@ -27,6 +27,7 @@ from f3d2solidcraft.model import (
     Frame,
     FusionPick,
     LoftSection,
+    ProjectionSource,
     Revolve,
     Sketch,
     SketchConstraint,
@@ -300,6 +301,43 @@ class _Overlay:
             self.sketches[sid] = dataclasses.replace(
                 sketch, constraints=(*sketch.constraints, *added), typed_dimensions=dimensions
             )
+
+    def project(self, record: dict) -> None:
+        """Tell each projected entity of a sketch what it comes from."""
+        sid = self.sketch_of.get(record["index"])
+        if sid is None:
+            return
+        sketch, told = self.sketches[sid], {}
+        for theirs in record.get("projected") or []:
+            entity, source = _found(sketch, theirs), self._source(theirs.get("source") or {})
+            if entity not in (None, _ORIGIN) and source is not None:
+                told[entity] = source
+        if told:
+            entities = tuple(
+                dataclasses.replace(e, source=told[e.id]) if e.derived and e.id in told else e
+                for e in sketch.entities
+            )
+            self.sketches[sid] = dataclasses.replace(sketch, entities=entities)
+
+    def _source(self, theirs: dict) -> ProjectionSource | None:
+        kind, point = theirs.get("type"), theirs.get("point")
+        if str(kind).startswith("Sketch"):
+            sid = self.sketch_of.get((theirs.get("sketch") or {}).get("index"))
+            entity = _found(self.sketches[sid], theirs.get("shape")) if sid is not None else None
+            return (
+                ProjectionSource("curve", sketch=sid, entity=entity)
+                if entity not in (None, _ORIGIN)
+                else None
+            )
+        if theirs.get("in_root") or not point:
+            return None
+        if kind == "BRepFace":
+            surface = theirs.get("surface") or {}
+            if surface.get("kind") != "plane":
+                return None
+            return ProjectionSource("face", tuple(point), tuple(surface["normal"]))
+        named = {"BRepEdge": "edge", "BRepVertex": "vertex"}.get(kind)
+        return ProjectionSource(named, tuple(point)) if named else None
 
     # --- what the sketches stand on
 
@@ -944,6 +982,7 @@ def overlay(design: Design, data: dict) -> Design:
     # After the features: what a sketch stands on can be an extrude only Fusion states whole.
     for record in data.get("sketches") or []:
         laid.stand(record)
+        laid.project(record)
     laid.name()
     return dataclasses.replace(
         design, sketches=laid.sketches, features=laid.features, warnings=design.warnings + laid.warnings

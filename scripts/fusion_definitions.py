@@ -463,6 +463,32 @@ def _fixed(sketch) -> list[dict]:
     return [shape for e in held if (shape := _drawn(e, sketch)) and shape["type"] != "origin"]
 
 
+def _projected(sketch) -> list[dict]:
+    """The curves and points projected from the design, each with the entity it comes from.
+
+    Read with the timeline just after the sketch: later on, a source that a feature has consumed is gone.
+    """
+    out = []
+    for e in (*_collection(sketch.sketchCurves), *_collection(sketch.sketchPoints)):
+        source = _try(lambda e=e: e.referencedEntity) if _try(lambda e=e: e.isReference) else None
+        shape = _drawn(e, sketch) if source is not None else None
+        if shape is None:
+            continue
+        told = {"type": _type(source), "in_root": _try(lambda s=source: s.assemblyContext) is not None}
+        if told["type"] == "BRepEdge":
+            told["point"] = _try(lambda s=source: _mm(s.pointOnEdge))
+        elif told["type"] == "BRepFace":
+            told["point"] = _try(lambda s=source: _mm(s.pointOnFace))
+            told["surface"] = _surface(source.geometry)
+        elif told["type"] == "BRepVertex":
+            told["point"] = _try(lambda s=source: _mm(s.geometry))
+        elif told["type"].startswith("Sketch"):
+            told["sketch"] = _sketch_ref(source.parentSketch)
+            told["shape"] = _drawn(source, source.parentSketch)
+        out.append({**shape, "source": told})
+    return out
+
+
 def _box(box) -> list[float] | None:
     return _try(lambda: [v * _CM for v in (box.minPoint.x, box.minPoint.y, box.maxPoint.x, box.maxPoint.y)])
 
@@ -575,6 +601,7 @@ def _definitions(design) -> dict:
                         "constraints": _constraints(entity),
                         "dimensions": _dimensions(entity),
                         "fixed": _try(lambda e=entity: _fixed(e)),
+                        "projected": _try(lambda e=entity: _projected(e)),
                     }
                 )
             elif record["type"] in _EXPORTED:

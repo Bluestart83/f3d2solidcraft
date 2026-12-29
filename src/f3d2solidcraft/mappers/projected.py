@@ -8,12 +8,16 @@ from typing import NamedTuple
 from f3d2solidcraft.engine import CommandRefused
 from f3d2solidcraft.geometry import _cross, _uv
 from f3d2solidcraft.mappers import Context
-from f3d2solidcraft.model import Frame, SketchEntity, Vec3
+from f3d2solidcraft.mappers.sketch_pattern import is_drawn
+from f3d2solidcraft.model import Frame, ProjectionSource, SketchEntity, Vec3
 
 # How near a source's projection must come to the curve the file has solved, in mm. Measured on 0.77.0,
 # the engine joins what is drawn onto a projected end up to 1e-7 mm away, and not at 1e-6: a source any
 # farther would leave the rest of the sketch unattached.
 SOURCE_TOLERANCE = 1e-7
+# How far a rebuilt edge or face may lie from the point Fusion gives of it, in mm: a tenth of what two
+# bodies may differ by and still be one (`fallback.same_body`), and far under what sets two edges apart.
+STATED_TOLERANCE = 1e-3
 # How far from the length of its circle a closed edge may be and still be one, as a share.
 _ROUND = 1e-6
 # How far from 1 the cosine between two normals may be and the planes still be parallel: rounding, as a
@@ -49,8 +53,11 @@ class _Plane:
         d = [a - b for a, b in zip(p, self.origin)]
         return sum(a * b for a, b in zip(d, self.x)), sum(a * b for a, b in zip(d, self.y))
 
+    def level(self, p) -> float:
+        return sum((a - b) * n for a, b, n in zip(p, self.origin, self.z))
+
     def height(self, p) -> float:
-        return abs(sum((a - b) * n for a, b, n in zip(p, self.origin, self.z)))
+        return abs(self.level(p))
 
     def space(self, p: _Flat) -> Vec3:
         return tuple(o + p[0] * x + p[1] * y for o, x, y in zip(self.origin, self.x, self.y))
@@ -61,21 +68,25 @@ def link_projected(
 ) -> dict[str, str]:
     """Project into the open sketch the sources of these curves; the file's id to the engine's curve.
 
-    The file says that a curve is projected, rarely from what, so the source is found where it has to
-    be: an edge of a rebuilt body, or a curve of an earlier sketch, whose projection on the plane is
-    that very curve. Linked, the curve follows its source when a parameter moves it. Of several one
-    above the other the file does not say which: the nearest to the plane is taken, and that is said. One
-    with no source found is left to the caller, who draws it where the file has it.
+    The source is an edge of a rebuilt body, or a curve of an earlier sketch, whose projection on the
+    plane is that very curve. Linked, the curve follows its source when a parameter moves it. Of several
+    one above the other it is the one Fusion states (`SketchEntity.source`), and only that one. The file
+    alone says that a curve is projected and not from what: the nearest to the plane is then taken, and
+    that is said. One with no source found is left to the caller, who draws it where the file has it.
     """
     wanted = [(e, marks) for e in entities if (marks := _marks(e)) is not None]
     if not wanted:
         return {}, []
     plane = _Plane(frame)
     sources = _edges(ctx, plane) + _curves(ctx, plane, sketch_id)
-    linked: dict[str, str] = {}
+    linked = _whole_faces(ctx, plane, wanted, sources)
     chosen: list[str] = []
     for e, marks in wanted:
+        if e.id in linked:
+            continue
         near = [s for s in sources if _same(marks, s.marks)]
+        if e.source is not None:
+            near = _stated(ctx, plane, e.source, near)
         if not near:
             continue
         ref = min(near, key=lambda s: s.height).ref
@@ -86,7 +97,10 @@ def link_projected(
         curves = made["created"]["curves"]
         if len(curves) == 1 and curves[0] not in linked.values():
             linked[e.id] = curves[0]
-            if max(s.height for s in near) - min(s.height for s in near) > SOURCE_TOLERANCE:
+            if (
+                e.source is None
+                and max(s.height for s in near) - min(s.height for s in near) > SOURCE_TOLERANCE
+            ):
                 chosen.append(curves[0])
         else:
             ctx.engine.undo()
@@ -97,8 +111,96 @@ def link_projected(
     return linked, [said] if chosen else []
 
 
-def link_point(ctx: Context, frame: Frame, at: _Flat) -> str | None:
-    """Project into the open sketch the vertex of a rebuilt body that is this point, or None."""
+def _whole_faces(
+    ctx: Context, plane: _Plane, wanted: list[tuple[SketchEntity, _Marks]], sources: list[_Source]
+) -> dict[str, str]:
+    """Project each face Fusion states whole, as it does: the file's ids to the engine's curves.
+
+    One link to a face outlives a change of its outline, where a link to each edge loses the ones that
+    change. Taken only where the face gives the very curves the file has from it, all of them; else each
+    curve is linked by itself.
+    """
+    faces: dict[ProjectionSource, list[tuple[SketchEntity, _Marks]]] = {}
+    for e, marks in wanted:
+        if e.source is not None and e.source.kind == "face":
+            faces.setdefault(e.source, []).append((e, marks))
+    linked: dict[str, str] = {}
+    for face, members in faces.items():
+        bodies = [
+            {s.ref["body"] for s in _stated(ctx, plane, face, [s for s in sources if _same(marks, s.marks)])}
+            for _, marks in members
+        ]
+        shared = set.intersection(*bodies)
+        flags = {e.construction for e, _ in members}
+        if len(shared) != 1 or len(flags) != 1:
+            continue
+        from f3d2solidcraft.mappers.components import placed_point
+
+        ref = {"face": list(placed_point(ctx, face.point)), "body": shared.pop()}
+        try:
+            made = ctx.engine.execute("sketch.project", {"refs": [ref], "construction": flags.pop()})
+        except CommandRefused:
+            continue
+        curves = {c["id"]: c for c in ctx.engine.query("sketch.inspect", {})["curves"]}
+        mine = [curves[c] for c in made["created"].get("curves", ())]
+        found = {e.id: [c["id"] for c in mine if is_drawn(e, c, SOURCE_TOLERANCE)] for e, _ in members}
+        if len(mine) == len(members) and all(len(ids) == 1 for ids in found.values()):
+            linked |= {e: ids[0] for e, ids in found.items()}
+        else:
+            ctx.engine.undo()
+    return linked
+
+
+def _stated(ctx: Context, plane: _Plane, source: ProjectionSource, near: list[_Source]) -> list[_Source]:
+    """Of the sources seen as one curve, those that are the one Fusion states.
+
+    They differ by where they lie along the plane's normal, so that is what tells them apart: an edge by
+    a point of it, the edge of a planar face by lying in that face.
+    """
+    if source.kind == "curve":
+        drawn = ctx.curve_ids.get(source.entity, ())
+        ref = {"sketch": ctx.sketch_names.get(source.sketch), "curve": drawn[0] if len(drawn) == 1 else None}
+        return [s for s in near if s.ref == ref]
+    from f3d2solidcraft.mappers.components import placed_point
+
+    point = placed_point(ctx, source.point)
+    on_bodies = [s for s in near if s.at]
+    if source.kind == "face":
+        tip = placed_point(ctx, tuple(p + n for p, n in zip(source.point, source.normal)))
+        normal = [t - p for t, p in zip(tip, point)]
+
+        def off(s: _Source) -> float:
+            spots = (*s.at, s.ref["edge"])
+            return max(abs(sum((a - b) * n for a, b, n in zip(p, point, normal))) for p in spots)
+
+    else:
+
+        def off(s: _Source) -> float:
+            return _apart(plane, point, s)
+
+    return [s for s in on_bodies if off(s) <= STATED_TOLERANCE]
+
+
+def _apart(plane: _Plane, point: Vec3, s: _Source) -> float:
+    """How far along the normal a point is from an edge that is seen under it."""
+    (start, end), middle = s.at, s.ref["edge"]
+    ends, at = [plane.flat(p) for p in (start, end)], plane.flat(point)
+    run = math.dist(*ends)
+    straight = (
+        run > SOURCE_TOLERANCE
+        and math.dist(plane.flat(middle), [(a + b) / 2 for a, b in zip(*ends)]) <= SOURCE_TOLERANCE
+    )
+    if not straight:  # an arc or a circle seen as one is level with the plane
+        return abs(plane.level(point) - plane.level(middle))
+    share = math.dist(ends[0], at) / run
+    return abs(plane.level(point) - (1 - share) * plane.level(start) - share * plane.level(end))
+
+
+def link_point(ctx: Context, frame: Frame, at: _Flat, source: ProjectionSource | None = None) -> str | None:
+    """Project into the open sketch the vertex of a rebuilt body that is this point, or None.
+
+    The vertex Fusion states where it does, and else the nearest to the plane.
+    """
     plane = _Plane(frame)
     seen = [
         (plane.height(p), p, s.ref["body"])
@@ -106,6 +208,11 @@ def link_point(ctx: Context, frame: Frame, at: _Flat) -> str | None:
         for p in s.at
         if math.dist(plane.flat(p), at) <= SOURCE_TOLERANCE
     ]
+    if source is not None and source.kind == "vertex":
+        from f3d2solidcraft.mappers.components import placed_point
+
+        there = placed_point(ctx, source.point)
+        seen = [v for v in seen if math.dist(v[1], there) <= STATED_TOLERANCE]
     if not seen:
         return None
     _, vertex, body = min(seen, key=lambda v: v[0])
@@ -144,7 +251,8 @@ def _edges(ctx: Context, plane: _Plane) -> list[_Source]:
 
 
 def _curves(ctx: Context, plane: _Plane, sketch_id: str) -> list[_Source]:
-    """The curves of the sketches drawn so far whose plane is parallel to this one."""
+    """The curves of the sketches drawn so far, seen on the plane: a line from any plane, a circle or an
+    arc from a parallel one, which it is seen as a circle or an arc from."""
     from f3d2solidcraft.mappers.components import holder_of, placed_frame
 
     out = []
@@ -154,19 +262,15 @@ def _curves(ctx: Context, plane: _Plane, sketch_id: str) -> list[_Source]:
             continue
         holder = holder_of(ctx, sid)
         other = _Plane(placed_frame(ctx, holder, sketch.frame) if holder is not None else sketch.frame)
-        if 1 - abs(sum(a * b for a, b in zip(plane.z, other.z))) > _PARALLEL:
-            continue
+        parallel = 1 - abs(sum(a * b for a, b in zip(plane.z, other.z))) <= _PARALLEL
         for e in sketch.entities:
             drawn, marks = ctx.curve_ids.get(e.id, ()), _marks(e)
-            if marks is None or len(drawn) != 1:
+            if marks is None or len(drawn) != 1 or not (parallel or e.kind == "line"):
                 continue
-
-            def seen(p: _Flat, other=other) -> _Flat:
-                return plane.flat(other.space(p))
-
-            ends = tuple(seen(p) for p in marks.ends) if marks.ends else None
-            there = _Marks(ends, seen(marks.middle), marks.radius)
-            out.append(_Source(plane.height(other.origin), there, {"sketch": name, "curve": drawn[0]}))
+            spots = [other.space(p) for p in (*(marks.ends or ()), marks.middle)]
+            *ends, middle = (plane.flat(p) for p in spots)
+            there = _Marks(tuple(ends) or None, middle, marks.radius)
+            out.append(_Source(plane.height(spots[-1]), there, {"sketch": name, "curve": drawn[0]}))
     return out
 
 

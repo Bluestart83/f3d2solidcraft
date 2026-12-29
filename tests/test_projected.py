@@ -12,6 +12,7 @@ from f3d2solidcraft.model import (
     Design,
     Frame,
     Parameter,
+    ProjectionSource,
     Sketch,
     SketchConstraint,
     SketchDimension,
@@ -174,3 +175,91 @@ def test_the_ends_of_a_projected_line_are_told_apart_whichever_way_it_runs(tools
         build_sketch(sketch, "s", ctx)
         eng.execute("parameters.change", {"name": "fusion_d1", "expression": "6 mm"})
         assert _curve(eng, ctx, "s", "l")["start_at"][1] == pytest.approx(16)
+
+
+STACKED = {
+    "none": (None, 24.0),  # the file alone: the nearest to the plane
+    "edge": (ProjectionSource("edge", (20.0, 5.0, 0.0)), 22.0),
+    "face": (ProjectionSource("face", (3.0, 3.0, 0.0), (0.0, 0.0, -1.0)), 22.0),
+    "upper face": (ProjectionSource("face", (3.0, 3.0, 5.0), (0.0, 0.0, 1.0)), 24.0),
+    "gone": (ProjectionSource("edge", (20.0, 5.0, 2.0)), 20.0),
+}
+
+
+@pytest.mark.parametrize(("source", "at"), STACKED.values(), ids=STACKED)
+def test_of_two_edges_one_above_the_other_the_one_fusion_states_is_followed(tools, source, at):
+    """A box whose side can lean: its top edge goes to 24 and its bottom one to 22, both at 20 before."""
+    with Engine(tools.solidcraft_cli) as eng:
+        eng.new_design()
+        eng.execute("parameters.add", {"name": "Low", "expression": "20 mm"})
+        eng.execute("parameters.add", {"name": "Up", "expression": "20 mm"})
+        eng.execute("sketch.create", {"plane": "XZ", "name": "side"})
+        corners = [[0, 0], [20, 0], [20, -5], [0, -5]]  # this plane's v runs down
+        eng.execute("sketch.line", {"points": corners, "closed": True})
+        for line in ("l1", "l3"):
+            eng.execute("sketch.constraint.horizontal", {"line": line})
+        eng.execute("sketch.constraint.vertical", {"line": "l4"})
+        for line, size in (("l1", "Low"), ("l3", "Up"), ("l4", "5 mm")):
+            eng.execute("sketch.dimension", {"entities": [line], "value": size})
+        eng.execute("sketch.finish", {})
+        eng.execute("solid.extrude", {"sketch": "side", "distance": 10})
+        edge = dataclasses.replace(_line("edge", (20, 0), (20, 10), derived=True), source=source)
+        box = eng.body_readings()[0]["bbox"]
+        assert (box["min"], box["max"]) == (pytest.approx([0, 0, 0]), pytest.approx([20, 10, 5]))
+        ctx, warnings = _built(eng, _sketch("s", 9.0, (edge,)), bodies=["Body1"])
+        eng.execute("parameters.change", {"name": "Low", "expression": "22 mm"})
+        eng.execute("parameters.change", {"name": "Up", "expression": "24 mm"})
+        assert _curve(eng, ctx, "s", "edge")["start_at"][0] == pytest.approx(at)
+    assert bool([w for w in warnings if "one above the other" in w]) is (source is None)
+
+
+def test_a_line_of_a_sketch_at_a_right_angle_is_followed(tools):
+    """Seen from above, the upright sketch's level line is the projected one."""
+    with Engine(tools.solidcraft_cli) as eng:
+        eng.new_design()
+        eng.execute("parameters.add", {"name": "W", "expression": "8 mm"})
+        upright = Frame(origin=(0.0, 3.0, 0.0), normal=(0.0, -1.0, 0.0), u_axis=(1.0, 0.0, 0.0))
+        first = dataclasses.replace(_sketch("a", 0.0, (_line("l", (0, 6), (8, 6)),)), frame=upright)
+        seen = dataclasses.replace(
+            _line("p", (0, 3), (8, 3), derived=True), source=ProjectionSource("curve", sketch="a", entity="l")
+        )
+        ctx, warnings = _built(eng, first, _sketch("b", 0.0, (seen,)))
+        drawn = ctx.curve_ids["l"][0]
+        eng.execute("sketch.constraint.fix", {"sketch": "a", "entities": [f"{drawn}.start"]})
+        eng.execute("sketch.dimension", {"sketch": "a", "entities": [drawn], "value": "W"})
+        _grow(eng, 11)
+        ends = _curve(eng, ctx, "b", "p")
+        assert sorted([ends["start_at"][0], ends["end_at"][0]]) == pytest.approx([0, 11])
+    assert not [w for w in warnings if "do not follow" in w]
+
+
+def _top_of_a_box(eng, missing=()):
+    """A box, and the edges of its top as Fusion projects them: all from the one face."""
+    eng.execute("parameters.add", {"name": "W", "expression": "20 mm"})
+    eng.execute("solid.box", {"length": "W", "width": 10, "height": 5, "corner": [0, 0, 0]})
+    face = ProjectionSource("face", (10.0, 5.0, 5.0), (0.0, 0.0, 1.0))
+    corners = [(0, 0), (20, 0), (20, 10), (0, 10)]
+    lines = [_line(f"e{i}", corners[i], corners[(i + 1) % 4], derived=True) for i in range(4)]
+    return tuple(dataclasses.replace(line, source=face) for line in lines if line.id not in missing)
+
+
+def test_a_face_fusion_projects_whole_is_one_link(tools):
+    with Engine(tools.solidcraft_cli) as eng:
+        eng.new_design()
+        ctx, warnings = _built(eng, _sketch("s", 5.0, _top_of_a_box(eng)), bodies=["Body1"])
+        links = eng.query("sketch.inspect", {"sketch": "s"})["links"]
+        assert [link["source"]["type"] for link in links] == ["face"]
+        _grow(eng, 23)
+        ends = [_curve(eng, ctx, "s", f"e{i}")["start_at"][0] for i in range(4)]
+        assert max(ends) == pytest.approx(23)
+    assert not [w for w in warnings if "do not follow" in w]
+
+
+def test_a_face_that_gives_more_than_the_file_has_is_linked_edge_by_edge(tools):
+    """The designer deleted one of the curves: the whole face would bring it back."""
+    with Engine(tools.solidcraft_cli) as eng:
+        eng.new_design()
+        ctx, _ = _built(eng, _sketch("s", 5.0, _top_of_a_box(eng, missing=("e3",))), bodies=["Body1"])
+        told = eng.query("sketch.inspect", {"sketch": "s"})
+        assert [link["source"]["type"] for link in told["links"]] == ["edge"] * 3
+        assert len(told["curves"]) == 3 and len(ctx.curve_ids) == 3

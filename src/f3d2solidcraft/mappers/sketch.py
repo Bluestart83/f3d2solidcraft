@@ -666,7 +666,7 @@ def _draw_points(ctx: Context, sketch: Sketch, frame: Frame, points: list[_Point
                 drawn = ctx.engine.execute("sketch.point", {"point": list(at), "connect": False})["point"]
                 out.append((drawn, at))
             continue
-        held = link_point(ctx, frame, at)
+        held = link_point(ctx, frame, at, e.source)
         if held is None:
             held = ctx.engine.execute("sketch.point", {"point": list(at), "connect": False})["point"]
             _constrain(ctx, "fixed", "sketch.constraint.fix", {"entities": [held]})
