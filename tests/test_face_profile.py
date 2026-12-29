@@ -103,6 +103,8 @@ def test_a_face_the_engine_cut_in_several_is_taken_in_all_its_pieces():
     def face(x, y, z=3.0, normal=(0.0, 0.0, -1.0), kind="plane"):
         return {"surface_type": kind, "point": [x, y, z], "plane_normal": list(normal)}
 
+    # Flat, and stored as a spline by the sweep that made it.
+    corner = face(1.0, 9.0, kind="spline")
     ring = [
         [[0.0, 0.0, 3.0], [10.0, 0.0, 3.0], [10.0, 10.0, 3.0], [0.0, 10.0, 3.0]],
         [[2.0, 2.0, 3.0], [8.0, 2.0, 3.0], [8.0, 8.0, 3.0], [2.0, 8.0, 3.0]],
@@ -120,5 +122,6 @@ def test_a_face_the_engine_cut_in_several_is_taken_in_all_its_pieces():
         return _pieces(SimpleNamespace(engine=engine, body_names={"b": "Body1"}), "b", [1.0, 5.0, 3.0], ring)
 
     assert taken([face(1.0, 4.0), face(9.0, 6.0), *others]) == [[1.0, 4.0, 3.0], [9.0, 6.0, 3.0]]
+    assert taken([face(1.0, 4.0), corner, *others]) == [[1.0, 4.0, 3.0], [1.0, 9.0, 3.0]]
     # One face here as in the file: the file's own point takes it.
     assert taken([face(1.0, 4.0), *others]) == []

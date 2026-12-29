@@ -1829,7 +1829,8 @@ def _pieces(ctx: Context, body: str, point: list[float], rings: list[list]) -> l
     faces = [
         f
         for f in ctx.engine.query("model.faces", {"body": name}).get("faces") or []
-        if f.get("surface_type") == "plane" and f.get("plane_normal") and f.get("point")
+        # Only a flat face has a normal of its own, and a sweep stores a flat corner as a spline.
+        if f.get("plane_normal") and f.get("point")
     ]
     outer = rings[0]
     # Two directions in the face's plane, from its own points: the farthest one, and across it.
