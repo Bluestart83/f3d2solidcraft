@@ -16,6 +16,7 @@ import math
 import re
 import unicodedata
 from collections.abc import Iterator
+from itertools import pairwise
 from pathlib import Path
 
 from f3d2solidcraft.geometry import _cross
@@ -100,6 +101,22 @@ def _key(name: object) -> str:
     text = _nfc(str(name or ""))
     default = re.fullmatch(r"[^\W\d_][^\d_]*?\s?(\d+)", text)
     return f"#{default[1]}" if default else text
+
+
+def _slack(strokes: list) -> float:
+    """The area between a curve and the strokes it is drawn with, whichever side it bulges to.
+
+    A stroke `c` long of a curve that turns by `t` along it leaves `c * c * t / 12` beside it, for a small
+    turn; the turn is read at the stroke's ends, from the strokes before and after.
+    """
+    chords = [(b[0] - a[0], b[1] - a[1]) for a, b in pairwise(strokes)]
+    turns = [
+        abs(math.atan2(a[0] * b[1] - a[1] * b[0], a[0] * b[0] + a[1] * b[1])) for a, b in pairwise(chords)
+    ]
+    if not turns:
+        return 0.0
+    sides = zip([turns[0], *turns], [*turns, turns[-1]])
+    return sum(math.hypot(*c) ** 2 * max(t) / 12 for c, t in zip(chords, sides))
 
 
 def _numbered(name: str) -> Iterator[str]:
@@ -410,7 +427,8 @@ class _Overlay:
         rings = tuple(_chain([c.get("points") for c in loop.get("curves") or []]) for loop in loops)
         if not rings or not profile.get("area"):
             raise Mismatch("one of its profiles has no boundary")
-        return FusionPick("region", sketch=sid, area=float(profile["area"]), rings=rings)
+        slack = sum(_slack(c.get("points") or []) for loop in loops for c in loop.get("curves") or [])
+        return FusionPick("region", sketch=sid, area=float(profile["area"]), rings=rings, slack=slack)
 
     # --- features
 

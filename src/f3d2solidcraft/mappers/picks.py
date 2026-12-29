@@ -81,8 +81,10 @@ def _same_place(pick: FusionPick, profile: dict) -> bool:
         total, u, v = total + area, u + area * at[0], v + area * at[1]
     if total <= 0.0:
         return False
-    # The polygons are close to the curves by a few micrometres: their centre is off by less.
-    return math.dist(centre, (u / total, v / total)) <= 0.02 * math.sqrt(pick.area) + AREA_DUST
+    # All that lies between the strokes and the curves, and what the kernels read an area apart, moves the
+    # centre at most as if it were at the region's far end.
+    across = math.dist(*(tuple(f(p[i] for p in pick.rings[0]) for i in range(2)) for f in (min, max)))
+    return math.dist(centre, (u / total, v / total)) <= (AREA_SHARE + pick.slack / total) * across + AREA_DUST
 
 
 def text_links(ctx: Context, picks: list[FusionPick], sketch_name: str) -> list[str]:

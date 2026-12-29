@@ -170,6 +170,7 @@ class FusionPick:
     sketch: str | None = None
     area: float = 0.0
     rings: tuple[tuple[tuple[float, float], ...], ...] = ()
+    slack: float = 0.0  # the area between the curves and the strokes the rings draw them with, in mm2
     entity: str | None = None
     point: Vec3 | None = None
     normal: Vec3 | None = None

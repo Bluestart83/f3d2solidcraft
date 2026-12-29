@@ -11,8 +11,9 @@ from f3d2solidcraft.model import Design
 
 Box = tuple[list[float], list[float]]
 
-# How far a text's outline may be from Fusion's, as a share of its larger side, and be the same font.
-OUTLINE_SHARE = 5e-3
+# How far a side of a text's outline may be from Fusion's and be the same font, in mm: what the
+# verification allows a finished body's surface (`verify.SHAPE_TOLERANCE`).
+OUTLINE_TOLERANCE = 0.01
 # Where applications keep fonts they do not install: a font macOS has only as a suitcase, which
 # SolidCraft does not read, is often there as a file. `F3D2SC_FONTS` names other folders, first.
 _FOLDERS = ("/Applications/*.app/Contents/Resources/DFonts", "/Applications/*.app/Contents/Resources/Fonts")
@@ -67,7 +68,7 @@ def drawn(
                 box = measure(str(file))
             except CommandRefused:
                 continue
-            if scaled(box, side)[1] <= OUTLINE_SHARE * max(side):
+            if scaled(box, side)[1] <= OUTLINE_TOLERANCE:
                 said = f"font {family} is not one SolidCraft reads here: drawn from {file}, same outline as Fusion's"
                 return str(file), box, [said]
         raise

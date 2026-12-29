@@ -15,9 +15,9 @@ from f3d2solidcraft.model import Sketch, StandsOn, Vec3
 PLANE_DUST = 1e-12
 # How near a vertex of the rebuilt body is the file's point, or lies in the file's plane, in mm.
 VERTEX_DUST = 1e-5
-# Where a level is measured from, in mm behind it: a dimension has no sign, so it is taken from far
-# enough that what it stands for does not cross it when a parameter moves.
-LEVEL_FROM = 1000.0
+# How far behind the body a level is measured from, in sizes of the body: a dimension has no sign, so
+# what it stands for must not cross the place it is taken from, however a parameter moves it.
+LEVEL_SIZES = 100.0
 # The features named in what the engine calls an edge, as `F5` in `F5:side:l7|F5:top`.
 _MADE_BY = re.compile(r"\bF\d+\b")
 
@@ -45,7 +45,7 @@ def followed(ctx: Context, sketch: Sketch, plane: dict, normal: Vec3, warnings: 
     if sketch.stands_on is not None:
         level = _level(ctx, sketch.stands_on)
         if level is not None:
-            moved.append(f"{level} - {LEVEL_FROM:.12g} mm")
+            moved.append("{} - {:.12g} mm".format(*level))
             said.append("the body it stands on")
     if not moved:
         return plane
@@ -58,8 +58,9 @@ def followed(ctx: Context, sketch: Sketch, plane: dict, normal: Vec3, warnings: 
     return {**plane, "origin": origin}
 
 
-def _level(ctx: Context, on: StandsOn) -> str | None:
-    """The name of a parameter that measures where a body's face or edge is along a direction.
+def _level(ctx: Context, on: StandsOn) -> tuple[str, float] | None:
+    """The name of a parameter that measures where a body's face or edge is along a direction, and what
+    it reads now, in mm.
 
     A sketch of ours, square to the face, takes an edge of it (or a vertex where it has no straight
     one) and dimensions its place along the normal; driven, the dimension is a read-only parameter that
@@ -85,7 +86,10 @@ def _level(ctx: Context, on: StandsOn) -> str | None:
         return None
     body, pick, beside = found
     name = f"level_{len(ctx.levels) + 1}"
-    origin = [n * (height - LEVEL_FROM) for n in normal]
+    (box,) = (b["bbox"] for b in ctx.engine.body_readings([body]))
+    # A power of ten, for the expression to read well.
+    behind = 10.0 ** math.ceil(math.log10(LEVEL_SIZES * math.dist(box["min"], box["max"])))
+    origin = [n * (height - behind) for n in normal]
     dimension = {
         "entities": ["origin", {**pick, "body": body}],
         "type": "horizontal",
@@ -104,8 +108,8 @@ def _level(ctx: Context, on: StandsOn) -> str | None:
     except CommandRefused:
         roll_back(ctx.engine, depth, timeline)
         return None
-    ctx.levels[key] = name
-    return name
+    ctx.levels[key] = name, behind
+    return ctx.levels[key]
 
 
 def _mark(ctx: Context, point, normal, on: StandsOn) -> tuple[str, dict, list[float]] | None:

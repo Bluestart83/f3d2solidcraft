@@ -268,9 +268,9 @@ def _followed(ctx: Context, feature: Feature, extent: dict) -> list[dict]:
     """
     swapped = "distance" in extent and "distance2" in extent and _swapped(ctx, feature)
     slopes = (_owned(ctx, feature, "TaperAngle"), _owned(ctx, feature, "Side2TaperAngle"))
-    farther = _farther(ctx, feature, extent)
-    if farther is not None:
-        slopes = (slopes[farther], None)
+    if _farther(ctx, feature, extent) is not None:
+        # Fusion slopes each side from the sketch, and what is built here starts at the nearer limit.
+        slopes = (None, None)
     tapers = dict(zip(("taper", "taper2"), slopes[::-1] if swapped else slopes))
     tapers = {k: v for k, v in tapers.items() if v is not None and (k == "taper" or "distance2" in extent)}
     ways = []
@@ -285,8 +285,7 @@ def _followed(ctx: Context, feature: Feature, extent: dict) -> list[dict]:
 def _farther(ctx: Context, feature: Feature, extent: dict) -> int | None:
     """Which side is built, 0 or 1, where both limits lie ahead of the sketch, or None (`_between`).
 
-    It runs from the nearer limit to the farther one, which is the side whose face and whose taper it
-    follows: read on a private design, the taper of the nearer side changes nothing in Fusion.
+    It runs from the nearer limit to the farther one, which is the side whose face it follows.
     """
     ex = feature.extrude
     if "start_offset" not in extent or ex.extent_kind != "two_sided" or ex.origin_kind == "offset":
@@ -307,10 +306,9 @@ def _swapped(ctx: Context, feature: Feature) -> bool:
 def _reaching(ctx: Context, feature: Feature, extent: dict, swapped: bool, stated: bool) -> dict:
     """The extent with each side that stops at a flat face or a vertex told to stop there.
 
-    Fusion counts the offset the way the face looks, out of its body: read on six extrudes of private
-    designs changed in Fusion, 0.5 mm runs on past a face that looks the way the side runs and stops
-    short of one that looks back at it. At a vertex the one case read, a side against the sketch's
-    normal, stops short; the other way was never seen, and its offset is left out.
+    Fusion counts the offset the way the face looks, out of its body: read on six extrudes of four
+    private designs changed in Fusion, 0.5 mm runs on past a face that looks the way the side runs and
+    stops short of one that looks back at it. A vertex looks no way, and its offset is left out.
     """
     ex = feature.extrude
     reached = dict(extent)
@@ -336,8 +334,7 @@ def _reaching(ctx: Context, feature: Feature, extent: dict, swapped: bool, state
         runs = _plane_along(ctx, feature, plane) * (-1.0 if ex.reversed else 1.0)
         if stated:
             point = _in_place(ctx, ex.sketch, stop.point) if stop is not None else None
-            # As if the vertex looked along the normal.
-            outward = None if stop is None else stop.outward or (1 if runs < 0 else None)
+            outward = stop.outward if stop is not None else None
         else:
             point, outward = _face_on(ctx, plane, ex.sketch)
         if point is None:

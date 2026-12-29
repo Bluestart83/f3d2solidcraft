@@ -101,8 +101,9 @@ class Context:
     # Set while a sketch is constrained one step at a time: whether its curves have left where the file
     # has them (`sketch._hold`).
     sketch_moved: Callable[[], bool] | None = None
-    # The parameters that measure where a face or an edge of a rebuilt body is (`following._level`).
-    levels: dict[tuple, str] = field(default_factory=dict)
+    # The parameters that measure where a face or an edge of a rebuilt body is, each with what it read
+    # when it was made (`following._level`).
+    levels: dict[tuple, tuple[str, float]] = field(default_factory=dict)
     # The features built in one of several ways the file does not tell apart (`choices`).
     choices: list = field(default_factory=list)
 

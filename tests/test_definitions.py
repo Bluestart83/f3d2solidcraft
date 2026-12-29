@@ -12,9 +12,11 @@ import pytest
 
 from f3d2solidcraft import definitions
 from f3d2solidcraft.engine import Engine
+from f3d2solidcraft.geometry import polygon_area, polygon_centroid
 from f3d2solidcraft.mappers import Context, Unsupported
 from f3d2solidcraft.mappers.extrude import map_extrude, picking
 from f3d2solidcraft.mappers.loft import map_loft
+from f3d2solidcraft.mappers.picks import _same_place
 from f3d2solidcraft.mappers.revolve import map_revolve
 from f3d2solidcraft.mappers.sketch import build_sketch
 from f3d2solidcraft.model import (
@@ -23,6 +25,7 @@ from f3d2solidcraft.model import (
     Extrude,
     Feature,
     Frame,
+    FusionPick,
     Loft,
     LoftSection,
     Parameter,
@@ -427,10 +430,11 @@ def test_two_sides_that_stop_the_other_way_round_follow_each_its_own(tools, tmp_
             return box()["min"][2], box()["max"][2]
 
         assert limits() == pytest.approx((5.0, 26.0))
+        # Which way Fusion counts the offset from a vertex is not known: it is not followed.
         eng.execute("parameters.change", {"name": "one", "expression": "1 mm"})
-        assert limits() == pytest.approx((6.0, 26.0))
+        assert limits() == pytest.approx((5.0, 26.0))
         eng.execute("parameters.change", {"name": "two", "expression": "2 mm"})
-        assert limits() == pytest.approx((6.0, 28.0))
+        assert limits() == pytest.approx((5.0, 28.0))
 
 
 def test_what_a_side_stops_at_is_kept_with_the_way_the_face_looks():
@@ -938,3 +942,56 @@ def test_a_region_a_linked_curve_cuts_is_taken_as_it_is(tools, tmp_path):
         (body,) = eng.measure()["bodies"]
     assert len(regions) == 2
     assert body["volume_mm3"] == pytest.approx(40.0)
+
+
+@pytest.mark.parametrize("size", [0.5, 40.0, 30000.0])
+def test_a_level_is_measured_from_behind_whatever_the_body_s_size(tools, tmp_path, size):
+    """A dimension has no sign: taken from a fixed place, a large body would cross it."""
+    ground = StandsOn((0.0, 0.0, size), (0.0, 0.0, 1.0))
+    sketch = dataclasses.replace(_sketch("d", *_square("d", 0, 0, size / 4), z=size), stands_on=ground)
+    with Engine(tools.solidcraft_cli, [tmp_path]) as eng:
+        eng.new_design()
+        eng.execute("parameters.add", {"name": "h", "expression": f"{size} mm", "unit": "mm"})
+        eng.execute("solid.box", {"length": size, "width": size, "height": "h", "corner": [0, 0, 0]})
+        design = Design("", [], {"d": sketch}, [], [])
+        ctx = Context(eng, design, {}, {}, {}, {"b": eng.body_names()[0]}, {})
+        build_sketch(sketch, "S", ctx)
+        for height in (size / 10, size * 3):
+            eng.execute("parameters.change", {"name": "h", "expression": f"{height} mm"})
+            at = eng.query("sketch.inspect", {"sketch": "S"})["world_plane"]["origin"][2]
+            assert at == pytest.approx(height, rel=1e-6)
+
+
+def test_a_region_as_large_in_another_place_is_not_the_one_picked():
+    ring = ((0.0, 0.0), (10.0, 0.0), (10.0, 10.0), (0.0, 10.0))
+    pick = FusionPick("region", sketch="a", area=100.0, rings=(ring,))
+    for off, same in ((0.0, True), (0.01, True), (0.05, False), (1.0, False)):
+        assert _same_place(pick, {"centroid_sketch": [5.0 + off, 5.0]}) is same
+
+
+def _bow(low, high, bulge, count) -> list[list[float]]:
+    """A curve from one height to another that bulges to the right, in so many strokes."""
+    at = [math.pi * i / count for i in range(count + 1)]
+    return [[bulge * math.sin(t), low + (high - low) * (1 - math.cos(t)) / 2] for t in at]
+
+
+def test_the_slack_of_a_curve_is_what_its_strokes_leave_beside_it():
+    half = [[math.cos(math.pi * i / 12), math.sin(math.pi * i / 12)] for i in range(13)]
+    beside = math.pi / 2 - 6 * math.sin(math.pi / 12)
+    assert definitions._slack(half) == pytest.approx(beside, rel=0.02)
+    assert definitions._slack([[0.0, 0.0], [5.0, 0.0]]) == definitions._slack([]) == 0.0
+
+
+def test_a_region_drawn_coarsely_is_looked_for_as_coarsely():
+    """A band bowed to one side: what its strokes miss cancels in its area, and not in its centre."""
+    fine, coarse = (
+        [_bow(0.0, 10.0, 4.0, n), [[x + 1.0, y] for x, y in _bow(0.0, 10.0, 4.0, n)][::-1]] for n in (2000, 4)
+    )
+    exact = polygon_centroid([tuple(p) for side in fine for p in side])
+    ring = tuple(tuple(p) for side in coarse for p in side)
+    slack = sum(definitions._slack(side) for side in coarse)
+    pick = FusionPick("region", sketch="a", area=10.0, rings=(ring,), slack=slack)
+    assert polygon_area(list(ring)) == pytest.approx(10.0)
+    assert math.dist(polygon_centroid(list(ring)), exact) > 0.05
+    assert _same_place(pick, {"centroid_sketch": list(exact)})
+    assert not _same_place(pick, {"centroid_sketch": [exact[0] + 10.0, exact[1]]})
