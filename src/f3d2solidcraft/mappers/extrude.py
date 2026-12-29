@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from f3d2solidcraft.engine import CommandRefused, roll_back, rolled_back
 from f3d2solidcraft.geometry import (
     UnsupportedGeometry,
+    _cross,
     boundary_polygon,
     direct_children,
     distance_to_ring,
@@ -1744,6 +1745,60 @@ def _extrude_checked(
     return out, None
 
 
+def _moved(placement, point) -> list[float]:
+    if placement is None:
+        return [float(c) for c in point]
+    return [sum(placement[i][k] * point[k] for k in range(3)) + placement[i][3] for i in range(3)]
+
+
+def _pieces(ctx: Context, body: str, point: list[float], rings: list[list]) -> list[list[float]]:
+    """A point on each face of the rebuilt body that is a piece of the file's face, where it is several.
+
+    The engine can cut in several faces what Fusion keeps as one: read on a private design, the rim of
+    a lid, which a swept lip splits at its corners. Extruding the piece a point lies on alone left the
+    others standing. A piece lies in the face's plane, faces its way and has its point inside its loops.
+    """
+    name = ctx.body_names.get(body)
+    if name is None or not rings:
+        return []
+    faces = [
+        f
+        for f in ctx.engine.query("model.faces", {"body": name}).get("faces") or []
+        if f.get("surface_type") == "plane" and f.get("plane_normal") and f.get("point")
+    ]
+    outer = rings[0]
+    # Two directions in the face's plane, from its own points: the farthest one, and across it.
+    far = max(outer, key=lambda p: math.dist(p, outer[0]))
+    along = [(a - b) / math.dist(far, outer[0]) for a, b in zip(far, outer[0])]
+    aside = max(outer, key=lambda p: math.dist(_cross(_from(p, outer[0]), along), (0, 0, 0)))
+    square = _cross(along, _from(aside, outer[0]))
+    normal = [c / math.dist(square, (0, 0, 0)) for c in square]
+    across = _cross(normal, along)
+
+    def height(p) -> float:
+        return sum(c * n for c, n in zip(_from(p, point), normal))
+
+    def flat(p) -> tuple[float, float]:
+        q = _from(p, point)
+        return sum(c * a for c, a in zip(q, along)), sum(c * a for c, a in zip(q, across))
+
+    drawn = [[flat(p) for p in ring] for ring in rings]
+
+    def piece(face) -> bool:
+        leaning = abs(sum(a * b for a, b in zip(face["plane_normal"], normal)))
+        if abs(height(face["point"])) > TO_FACE_DUST or abs(leaning - 1.0) > TO_FACE_DUST:
+            return False
+        at = flat(face["point"])
+        return point_in_polygon(at, drawn[0]) and not any(point_in_polygon(at, r) for r in drawn[1:])
+
+    pieces = [list(f["point"]) for f in faces if piece(f)]
+    return pieces if len(pieces) > 1 else []
+
+
+def _from(p, q) -> list[float]:
+    return [a - b for a, b in zip(p, q)]
+
+
 def _from_faces(feature: Feature, ctx: Context) -> list[str]:
     """Extrude planar faces of a body the file names, each picked by a point inside it.
 
@@ -1763,13 +1818,14 @@ def _from_faces(feature: Feature, ctx: Context) -> list[str]:
         raise Unsupported(f"extrude operation {ex.op}")
     extent, warnings = _extent(ctx, feature)
     points = []
-    for point, body in zip(ex.face_points, ex.face_bodies):
+    for number, (point, body) in enumerate(zip(ex.face_points, ex.face_bodies)):
         placement = world_transform(ctx, holder_of(ctx, body) or "")
-        if placement is not None:
-            point = tuple(
-                sum(placement[i][k] * point[k] for k in range(3)) + placement[i][3] for i in range(3)
-            )
-        points.append(list(point))
+        point = _moved(placement, point)
+        rings = ex.face_rings[number] if number < len(ex.face_rings) else ()
+        pieces = _pieces(ctx, body, point, [[_moved(placement, p) for p in r] for r in rings])
+        points += pieces or [point]
+        if pieces:
+            warnings.append(f"a face the file takes whole is {len(pieces)} faces here, all of them extruded")
     operation = _OPERATIONS[ex.op]
     targets = join_targets(ctx, feature)
     face_bodies = {ctx.body_names.get(b) for b in ex.face_bodies}

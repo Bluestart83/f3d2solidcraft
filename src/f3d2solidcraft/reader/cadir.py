@@ -797,6 +797,7 @@ def _extrude(
         face_points=tuple(_vec3(h.get("point")) for h in held),
         face_normals=tuple(_vec3(h.get("normal")) for h in held),
         face_bodies=tuple(str(h.get("body") or "") for h in held),
+        face_rings=tuple(tuple(tuple(tuple(p) for p in ring) for ring in h.get("rings") or ()) for h in held),
         selection_count=_selection_count(value, groups),
         sheet=defn.get("body") == "sheet",
         target_bodies=tuple(str(b) for b in defn.get("targets") or [] if isinstance(b, str)),

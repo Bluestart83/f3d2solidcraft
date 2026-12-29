@@ -1539,7 +1539,7 @@ def _plane_of(state: dict, face: str) -> tuple[tuple, tuple, tuple] | None:
 
 
 def _face_profile(state: dict, face: str) -> dict | None:
-    """A planar face as an extrude profile: a point inside it, its outward normal and its body.
+    """A planar face as an extrude profile: a point inside it, its outward normal, its loops and its body.
 
     The point is found the way a sketch region's is: each loop of the face drawn as a polygon in the
     face's plane (its edges in the order its coedges run them), and `interior_point` asked for a point
@@ -1584,8 +1584,17 @@ def _face_profile(state: dict, face: str) -> dict | None:
     inside = interior_point(rings[0], [], excluded=rings[1:], clearance=2 * stray)
     if inside is None:
         return None
-    point = [o + inside[0] * u + inside[1] * v for o, u, v in zip(origin, u_axis, v_axis)]
-    return {"face": face, "point": point, "normal": list(normal), "body": _body_of_face(state, face)}
+
+    def lifted(q) -> list[float]:
+        return [o + q[0] * u + q[1] * v for o, u, v in zip(origin, u_axis, v_axis)]
+
+    return {
+        "face": face,
+        "point": lifted(inside),
+        "normal": list(normal),
+        "body": _body_of_face(state, face),
+        "rings": [[lifted(q) for q in ring] for ring in rings],
+    }
 
 
 def _witnessed_face(state: dict, witness: object) -> str | None:

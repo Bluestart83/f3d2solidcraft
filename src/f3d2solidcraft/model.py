@@ -230,6 +230,8 @@ class Extrude:
     face_points: tuple[Vec3, ...] = ()
     face_normals: tuple[Vec3, ...] = ()
     face_bodies: tuple[str, ...] = ()
+    # Each of those faces' loops as polygons, the outer one first.
+    face_rings: tuple[tuple[tuple[Vec3, ...], ...], ...] = ()
     # A surface extrude (Fusion's `sheet` output): walls only, one body per group of sketch entities
     # its picks name: the curves it picks, then each region's rings.
     sheet: bool = False

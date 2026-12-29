@@ -92,3 +92,33 @@ def test_a_join_onto_several_bodies_names_each_target_the_file_resolves():
     ctx.body_names.pop("b3")
     with pytest.raises(Unsupported, match="1 of the 3 bodies it joins"):
         join_targets(ctx, feature)
+
+
+def test_a_face_the_engine_cut_in_several_is_taken_in_all_its_pieces():
+    """A ring the file has whole and the engine in two: both, and nothing off it, in it or beside it."""
+    from types import SimpleNamespace
+
+    from f3d2solidcraft.mappers.extrude import _pieces
+
+    def face(x, y, z=3.0, normal=(0.0, 0.0, -1.0), kind="plane"):
+        return {"surface_type": kind, "point": [x, y, z], "plane_normal": list(normal)}
+
+    ring = [
+        [[0.0, 0.0, 3.0], [10.0, 0.0, 3.0], [10.0, 10.0, 3.0], [0.0, 10.0, 3.0]],
+        [[2.0, 2.0, 3.0], [8.0, 2.0, 3.0], [8.0, 8.0, 3.0], [2.0, 8.0, 3.0]],
+    ]
+    others = [
+        face(5.0, 5.0),  # in its hole
+        face(12.0, 5.0),  # beside it
+        face(1.0, 5.0, z=4.0),  # over it
+        face(1.0, 5.0, normal=(1.0, 0.0, 0.0)),  # across it
+        {"surface_type": "spline", "point": [1.0, 1.0, 3.0], "plane_normal": None},
+    ]
+
+    def taken(faces):
+        engine = SimpleNamespace(query=lambda command, params: {"faces": faces})
+        return _pieces(SimpleNamespace(engine=engine, body_names={"b": "Body1"}), "b", [1.0, 5.0, 3.0], ring)
+
+    assert taken([face(1.0, 4.0), face(9.0, 6.0), *others]) == [[1.0, 4.0, 3.0], [9.0, 6.0, 3.0]]
+    # One face here as in the file: the file's own point takes it.
+    assert taken([face(1.0, 4.0), *others]) == []
