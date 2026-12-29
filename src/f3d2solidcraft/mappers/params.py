@@ -269,21 +269,20 @@ def named_length(ctx: Context, name: str | None, number: float, unit: str = "mm"
 def follows(ctx: Context, feature: Feature, role: str, wanted: float, unit: str) -> str | None:
     """An expression of this feature's own parameter that comes to `wanted`, or None to keep the number.
 
-    Taken only where the file is unambiguous: exactly one of the parameters the feature owns fills
-    `role`, it has a name or a formula in the design, and the value the engine computed for it is `wanted` in
-    `unit` — or its opposite, which a reversed feature carries as a sign (`-fusion_d30`). Anything
-    else keeps the number the file resolved, so a feature never follows a parameter it does not own.
+    Taken only where the file is unambiguous: of the parameters the feature owns that fill `role`, those
+    the engine computed to `wanted` in `unit`, or to its opposite, which a reversed feature carries as a
+    sign (`-fusion_d30`), are written one way. A fillet of several sets of edges owns a radius for each,
+    and they can all be one name (`Radius`). Two names of one value are not told apart, so the number the
+    file resolved is kept: a feature never follows a parameter it does not own.
     """
-    owned = [p for p in ctx.design.parameters if p.name in feature.parameters and p.role == role]
-    if len(owned) != 1:
-        return None
-    name = ctx.param_names.get(owned[0].name)
-    computed = ctx.param_values.get(owned[0].name)
-    if name is None or computed is None or computed[1] != unit:
-        return None
     tolerance = max(_AGREEMENT, 1e-9 * abs(wanted))
-    if abs(computed[0] - wanted) <= tolerance:
-        return name
-    if abs(computed[0] + wanted) <= tolerance:
-        return negated(name)
-    return None
+    fits = set()
+    for p in ctx.design.parameters:
+        name, computed = ctx.param_names.get(p.name), ctx.param_values.get(p.name)
+        if p.name not in feature.parameters or p.role != role or name is None or computed is None:
+            continue
+        if computed[1] == unit and abs(computed[0] - wanted) <= tolerance:
+            fits.add(name)
+        elif computed[1] == unit and abs(computed[0] + wanted) <= tolerance:
+            fits.add(negated(name))
+    return fits.pop() if len(fits) == 1 else None

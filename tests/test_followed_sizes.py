@@ -4,7 +4,7 @@ import pytest
 
 from f3d2solidcraft.engine import Engine
 from f3d2solidcraft.mappers import Context
-from f3d2solidcraft.mappers.params import add_parameters
+from f3d2solidcraft.mappers.params import add_parameters, follows
 from f3d2solidcraft.mappers.planes import map_work_plane
 from f3d2solidcraft.mappers.shell import map_shell
 from f3d2solidcraft.model import Design, Feature, Frame, Parameter, Shell
@@ -64,3 +64,32 @@ def test_an_offset_plane_follows_its_distance_from_where_its_base_is(tools, norm
         eng.execute("sketch.finish", {})
         drawn = eng.call("inspect_design", {})["sketches"][0]["plane"]
     assert drawn["origin"][2] == pytest.approx(changed)
+
+
+def test_a_feature_that_owns_one_name_twice_follows_it(tools):
+    """A fillet of two sets of edges owns a radius for each, and both restate one of the designer's."""
+    parameters = [
+        Parameter("Round", "3 mm", "", "mm", 3.0),
+        Parameter("d1", "Round", "Radius", "mm", 3.0),
+        Parameter("d2", "Round", "Radius", "mm", 3.0),
+        Parameter("d3", "2 mm", "Radius", "mm", 2.0),
+        Parameter("d4", "4 mm", "Radius", "mm", 4.0),
+        Parameter("d5", "4 mm", "Radius", "mm", 4.0),
+    ]
+    feature = Feature(
+        ordinal=1,
+        name="Fillet1",
+        tag="Fillet",
+        definition_kind="fillet",
+        suppressed=False,
+        outputs=(),
+        parameters=("d1", "d2", "d3", "d4", "d5"),
+    )
+    design = Design(source="", parameters=parameters, sketches={}, features=[feature], bodies=[])
+    with Engine(tools.solidcraft_cli) as eng:
+        eng.new_design()
+        ctx = Context(eng, design, {}, {}, {}, {}, {})
+        add_parameters(ctx)
+    assert follows(ctx, feature, "Radius", 3.0, "mm") == "Round"
+    assert follows(ctx, feature, "Radius", 2.0, "mm") == "fusion_d3"
+    assert follows(ctx, feature, "Radius", 4.0, "mm") is None, "two names of one value"

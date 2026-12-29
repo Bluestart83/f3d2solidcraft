@@ -135,8 +135,8 @@ def driving_names(listed: list[dict]) -> set[str]:
 def counterparts(parameters: list[dict], listed: list[dict]) -> dict[str, Counterpart]:
     """Each Fusion parameter's counterpart in what `parameters.list` gives of the converted design.
 
-    A plain number is looked for in the feature of the same name, under a label that can hold that
-    role, at the value or its opposite, and is taken only where a single one fits.
+    A plain number is looked for under a label that can hold that role, at the value or its opposite, in
+    the feature of the same name where there is one, and is taken only where a single one fits.
     """
     user = {p["name"] for p in listed if p.get("source") == "user"}
     inputs = [p for p in listed if p.get("source") != "user"]
@@ -159,21 +159,27 @@ def counterparts(parameters: list[dict], listed: list[dict]) -> dict[str, Counte
 
         return word.sub(lambda m: put(m, 0), expression)
 
+    def named_as(row: dict, fits: list[dict]) -> list[dict]:
+        """Those of the feature of that name, or all where none is: Fusion's own name can be lost."""
+        return [p for p in fits if p.get("feature") == row.get("owner")] or fits
+
     def number_of(row: dict) -> Counterpart | None:
         labels = _LABELS.get(row.get("role") or "")
         value = row.get("value")
         if labels is None or value is None:
             return None
-        fits = [
-            p
-            for p in inputs
-            if p["name"] not in taken
-            and p.get("feature") == row.get("owner")
-            and p.get("input") in labels
-            and not p.get("uses")
-            and p.get("value") is not None
-            and abs(abs(p["value"]) - abs(value)) <= 1e-6 * max(1.0, abs(value))
-        ]
+        fits = named_as(
+            row,
+            [
+                p
+                for p in inputs
+                if p["name"] not in taken
+                and p.get("input") in labels
+                and not p.get("uses")
+                and p.get("value") is not None
+                and abs(abs(p["value"]) - abs(value)) <= 1e-6 * max(1.0, abs(value))
+            ],
+        )
         if len(fits) != 1:
             return None
         taken.add(fits[0]["name"])
@@ -186,15 +192,19 @@ def counterparts(parameters: list[dict], listed: list[dict]) -> dict[str, Counte
             continue
         if name not in user and word.search(row.get("expression") or ""):
             wanted = _plain(written(row["expression"]))
-            same = [
-                p
-                for p in inputs
-                if p["name"] not in taken
-                and p.get("uses")
-                and _plain(p["expression"]) in (wanted, f"-{wanted}")
-                and p.get("feature") in (None, row.get("owner"))
-                and (p.get("feature") is None) == (row.get("owner_type") == "Sketch")
-            ]
+            sketched = row.get("owner_type") == "Sketch"
+            labels = _LABELS.get(row.get("role") or "", ())
+            same = named_as(
+                row,
+                [
+                    p
+                    for p in inputs
+                    if p["name"] not in taken
+                    and p.get("uses")
+                    and _plain(p["expression"]) in (wanted, f"-{wanted}")
+                    and (p.get("feature") is None if sketched else p.get("input") in labels)
+                ],
+            )
             if same:
                 taken.add(same[0]["name"])
                 negated = _plain(same[0]["expression"]) != wanted
