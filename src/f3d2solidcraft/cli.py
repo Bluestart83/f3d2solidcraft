@@ -35,8 +35,10 @@ from f3d2solidcraft.verify import (
     check_reopened,
     compare,
     driving_parameter,
+    measure_shapes,
     original_bodies,
     settle_by_fusion,
+    settle_by_shape,
 )
 from f3d2solidcraft.visibility import hide_what_fusion_hides
 
@@ -140,9 +142,10 @@ def _in_engine(
                 # is what solidcraft 0.40.0-rc.3 made it do on
                 # `corpus-07` (spec section 124).
                 fallback_warnings.append(f"the original could not be read to verify against: {exc.message}")
-        # The file as whoever opens it finds it. It replaces the design in the session, so nothing is
-        # asked of the engine after it.
+        # The file as whoever opens it finds it. It replaces the design in the session, so only what is
+        # measured on that reopened file comes after it.
         reopened = check_reopened(eng, saved, converted)
+        shapes = measure_shapes(eng, step, original, converted) if original is not None else {}
         # Read before the oracle's own numbers go out of scope: what the conversion spent of it
         # belongs in the report, so the next question about the budget is answerable from a run
         # that already happened instead of from a patch that counts by hand (spec section 131).
@@ -165,6 +168,7 @@ def _in_engine(
             budget,
             placements_lost,
             reopened,
+            shapes,
         )
 
 
@@ -258,6 +262,7 @@ def convert(
                         budget,
                         placements_lost,
                         reopened,
+                        shapes,
                     ) = _in_engine(
                         design,
                         step,
@@ -299,6 +304,7 @@ def convert(
                 fallback_warnings += settle_by_fusion(
                     verification, original, converted, design.measured_by_fusion
                 )
+            fallback_warnings += settle_by_shape(verification, shapes)
             verification.rebuild_error = rebuild_error
             verification.placements_lost = placements_lost
             verification.reopen_errors = reopened
