@@ -32,6 +32,7 @@ from f3d2solidcraft.tools import ToolFailed, ToolMissing, Tools, find_tools, lon
 from f3d2solidcraft.verify import (
     Verification,
     check_rebuild,
+    check_reopened,
     compare,
     driving_parameter,
     original_bodies,
@@ -139,6 +140,9 @@ def _in_engine(
                 # is what solidcraft 0.40.0-rc.3 made it do on
                 # `corpus-07` (spec section 124).
                 fallback_warnings.append(f"the original could not be read to verify against: {exc.message}")
+        # The file as whoever opens it finds it. It replaces the design in the session, so nothing is
+        # asked of the engine after it.
+        reopened = check_reopened(eng, saved, converted)
         # Read before the oracle's own numbers go out of scope: what the conversion spent of it
         # belongs in the report, so the next question about the budget is answerable from a run
         # that already happened instead of from a patch that counts by hand (spec section 131).
@@ -160,6 +164,7 @@ def _in_engine(
             rebuild_error,
             budget,
             placements_lost,
+            reopened,
         )
 
 
@@ -252,6 +257,7 @@ def convert(
                         rebuild_error,
                         budget,
                         placements_lost,
+                        reopened,
                     ) = _in_engine(
                         design,
                         step,
@@ -295,6 +301,7 @@ def convert(
                 )
             verification.rebuild_error = rebuild_error
             verification.placements_lost = placements_lost
+            verification.reopen_errors = reopened
             verification.rebuild_parameter = rebuild_parameter
             if verification.meshes:
                 fallback_warnings.append(
