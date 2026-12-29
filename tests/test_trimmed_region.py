@@ -250,3 +250,28 @@ def test_building_from_the_boundary_rebuilds_two_features_that_were_behind_it(
         by_ordinal[1].warnings
     )
     assert [by_ordinal[o].status for o in (22, 23, 24, 25)] == ["exact"] * 4
+
+
+def test_a_boundary_named_after_a_line_traced_over_another_is_still_found():
+    """Two kernels name one edge after different lines when one is drawn over the other."""
+    from types import SimpleNamespace
+
+    from f3d2solidcraft.mappers.extrude import _trimmed_picks
+    from f3d2solidcraft.model import Sketch, SketchEntity, TrimmedSegment
+
+    def line(name, a, b):
+        ends = {"start": {"u": a[0], "v": a[1]}, "end": {"u": b[0], "v": b[1]}}
+        return SketchEntity(name, "line", False, ends)
+
+    sides = [line("s", (0, 0), (10, 0)), line("e", (10, 0), (10, 4)), line("n", (10, 4), (0, 4))]
+    drawn = [*sides, line("w", (0, 4), (0, 0)), line("long", (0, 9), (0, -5))]
+    sketch = Sketch(id="k", frame=None, entities=tuple(drawn), profiles=(), constraints=())
+    ctx = SimpleNamespace(curve_ids={e.id: (f"c_{e.id}",) for e in drawn})
+    boundary = (
+        *(TrimmedSegment(n, 0.0, 1.0) for n in "sen"),
+        TrimmedSegment("long", 5 / 14, 9 / 14),
+    )
+    region = {"curves": ["c_s", "c_e", "c_n", "c_w"], "holes": [], "area_mm2": 40.0}
+    other = {"curves": ["c_s", "c_e", "c_n", "c_x"], "holes": [], "area_mm2": 40.0}
+    picks, said = _trimmed_picks(ctx, sketch, (boundary,), [other, region], [])
+    assert picks == [1] and "drawn over" in " ".join(said)

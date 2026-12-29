@@ -159,6 +159,9 @@ PROFILE_TOLERANCE = 0.01
 CENTRE_TOLERANCE = 0.05
 # How near a ring's polygon a point of a curve counts as on it, in mm.
 RING_ON = 1e-6
+# How far from a line or a circle another may run and be drawn right over it, in mm: a point snapped
+# to a curve sits on it to about 1e-8.
+TRACED_ON = 1e-6
 
 # What a trial reports: (original not covered, material the original lacks), or None when that
 # candidate could not be read at all — the engine would not build it, or nobody could measure it.
@@ -673,6 +676,8 @@ def _trimmed_picks(
             if frozenset(p.get("curves") or ()) == wanted
             and {frozenset(h) for h in p.get("holes") or ()} == wanted_holes
         ]
+        if not matches:
+            matches = _traced_over(ctx, sketch, wanted, wanted_holes, profiles)
         if len(matches) > 1:
             # Whole curves can bound more than one region: a chord across a circle bounds both
             # halves with the same two. The engine gives each region's centre, and the file's
@@ -707,6 +712,8 @@ def _trimmed_picks(
             )
         index = matches[0]
         area = float(profiles[index].get("area_mm2") or 0.0)
+        if frozenset(profiles[index].get("curves") or ()) != wanted:
+            warnings.append(f"region {index} is bounded by curves drawn over the ones the file names")
         if not math.isclose(described, area, rel_tol=PROFILE_TOLERANCE):
             raise Unsupported(
                 f"the trimmed boundary describes {described:.3f} mm2 and the region its curves "
@@ -719,6 +726,52 @@ def _trimmed_picks(
         )
         picks.append(index)
     return picks, warnings
+
+
+def _same_carrier(a, b) -> bool:
+    """Whether two sketch entities run along one line or one circle, whatever part of it each covers."""
+    if a.kind == b.kind == "line":
+        (p, q), r = (
+            [(float(a.geometry[k]["u"]), float(a.geometry[k]["v"])) for k in ("start", "end")],
+            [(float(b.geometry[k]["u"]), float(b.geometry[k]["v"])) for k in ("start", "end")],
+        )
+        length = math.dist(p, q)
+        return length > RING_ON and all(
+            abs((q[0] - p[0]) * (s[1] - p[1]) - (q[1] - p[1]) * (s[0] - p[0])) / length <= TRACED_ON
+            for s in r
+        )
+    if {a.kind, b.kind} <= {"arc", "circle"}:
+        centres = [(float(e.geometry["center"]["u"]), float(e.geometry["center"]["v"])) for e in (a, b)]
+        apart = abs(float(a.geometry["radius"]) - float(b.geometry["radius"]))
+        return math.dist(*centres) <= TRACED_ON and apart <= TRACED_ON
+    return False
+
+
+def _traced_over(
+    ctx: Context, sketch, wanted: frozenset[str], holes: set[frozenset[str]], profiles: list[dict]
+) -> list[int]:
+    """The regions bounded by the wanted curves or by others drawn right over them.
+
+    A designer traces a line over another, and each kernel names the region's edge after one of the
+    two. Read on a private design: a long line and two short ones laid along it bound the same region
+    under different names. The caller still checks the area, and the centre where several come out.
+    """
+    by_id = {e.id: e for e in sketch.entities}
+    entity = {c: by_id[e] for e, curves in ctx.curve_ids.items() if e in by_id for c in curves}
+
+    def stands_for(names: frozenset[str], found: frozenset[str]) -> bool:
+        return all(
+            any(c in entity and o in entity and _same_carrier(entity[c], entity[o]) for o in others)
+            for own, others in ((names - found, found), (found - names, names))
+            for c in own
+        )
+
+    return [
+        i
+        for i, p in enumerate(profiles)
+        if {frozenset(h) for h in p.get("holes") or ()} == holes
+        and stands_for(wanted, frozenset(p.get("curves") or ()))
+    ]
 
 
 def _by_entities(ctx: Context, ex, profiles: list[dict]) -> list[int] | None:
