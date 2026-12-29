@@ -90,6 +90,11 @@ def map_base_feature(feature: Feature, ctx: Context) -> list[str]:
     SolidCraft puts an import in a component of its own; its body is moved to the component the
     feature belongs to, where Fusion has it and where the later features look for it.
     """
+    if feature.sketches_held is not None and not feature.outputs:
+        raise NoGeometry(
+            f"Fusion records {feature.sketches_held} sketch(es) and no body in this base feature: the "
+            "sketches are features of their own, and it makes no geometry"
+        )
     refusal = _unusable(feature)
     if refusal is not None:
         raise Unsupported(refusal)

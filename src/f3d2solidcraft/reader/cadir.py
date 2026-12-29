@@ -1341,6 +1341,7 @@ def parse_records(data: dict) -> CadirParts:
                 stitch=_stitch(defn) if kind == "knit" else None,
                 primitive=_dict(defn.get("solid")) if kind == "primitive" else None,
                 meshes=_meshes(defn) if kind == "mesh_base_feature" else (),
+                sketches_held=defn.get("sketches") if kind == "base_feature" else None,
                 frozen=tuple(FrozenPiece(**piece) for piece in defn.get("frozen") or ()),
                 item=_item_of(f.get("id")),
             )

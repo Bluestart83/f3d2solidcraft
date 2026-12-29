@@ -1159,6 +1159,22 @@ def _stored(v: dict, meshes: dict[str, dict]) -> dict:
     return {"definition": "native", "kind": f"stored:{origin or 'unknown'}"}
 
 
+def _only_sketches(scope: object) -> int | None:
+    """How many sketches a base feature holds where Fusion's own record of it lists no body, else None.
+
+    cadmpeg types a base feature with no body and no mesh the same whether it is empty of them or
+    their data was not read. The scope record it is decoded from tells the two apart: it lists the
+    feature's bodies and results, and the sketches drawn in it. All the body lists empty and a sketch
+    there is a base feature that never held a body.
+    """
+    held = _dict(_dict(scope).get("base_feature_construction"))
+    sketches = _list(_dict(scope).get("result_sketches"))
+    lists = ("body_reference_records", "body_entity_suffixes", "result_records")
+    if not sketches or any(held.get(name) != [] for name in lists):
+        return None
+    return len(sketches)
+
+
 # The records a lump's topology leans on, wherever they sit: gathered by what refers to them.
 _CARRIERS = ("edges", "vertices", "points", "surfaces", "curves", "pcurves")
 _PROCEDURES = {"procedural_surfaces": "surface", "procedural_curves": "curve"}
@@ -2209,7 +2225,9 @@ def translate(doc: dict) -> dict:
     states = _States(design, geometry)
     root = next((_dict(s).get("definition") for s in _list(design.get("scopes"))), None)
     meshes = _root_meshes(model, root)
-    shown = _sketch_visibility(_dict(_dict(doc.get("native")).get("f3d")).get("design_sketch_placements"))
+    fusion = _dict(_dict(doc.get("native")).get("f3d"))
+    shown = _sketch_visibility(fusion.get("design_sketch_placements"))
+    scopes = {s.get("id"): s for s in _list(fusion.get("design_parameter_scopes")) if isinstance(s, dict)}
     raw = {
         f["id"]: f
         for f in _list(design.get("features"))
@@ -2237,6 +2255,11 @@ def translate(doc: dict) -> dict:
                 ident, f, values, entities, loops, topologies, before, meshes, defined, normals
             ),
         }
+        if record["definition"] == {"definition": "native", "kind": "stored:base"}:
+            drawn = _only_sketches(scopes.get(f.get("native_ref")))
+            if drawn is not None:
+                empty = {"kind": "resolved", "value": {"bodies": []}}
+                record["definition"] = {"definition": "base_feature", "bodies": empty, "sketches": drawn}
         defined[ident] = record["definition"]
         label = feature_label(ident)
         if isinstance(f.get("name"), str):

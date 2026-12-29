@@ -778,6 +778,8 @@ class Feature:
     stitch: Stitch | None = None
     primitive: dict | None = None
     meshes: tuple[Mesh, ...] = ()  # a mesh base feature: the meshes it holds
+    # a base feature Fusion records with no body at all: how many sketches it holds instead
+    sketches_held: int | None = None
     frozen: tuple[FrozenPiece, ...] = ()  # a base feature: the B-rep it holds, lump by lump
     parameters: tuple[str, ...] = ()
     # The parts of this feature the file leaves unread and Fusion's own definition filled.

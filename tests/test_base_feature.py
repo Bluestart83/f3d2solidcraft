@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 from test_cadir11 import EXTRUDE_F, _xyz, body, document, feature, fid
 
-from f3d2solidcraft.mappers import Context, Unsupported
+from f3d2solidcraft.mappers import Context, NoGeometry, Unsupported
 from f3d2solidcraft.mappers.records import map_base_feature
 from f3d2solidcraft.model import Design, Feature, FrozenPiece
 from f3d2solidcraft.reader import freeze
@@ -143,6 +143,28 @@ def test_a_faceless_body_the_feature_does_not_name_is_not_its_output():
     cage = {"id": "cage", "kind": "sheet"}
     doc = _doc(_geometry([body(1), cage], _lump(1, ONE)), {}, [])
     assert parse_cadir(doc).features[0].outputs == (ONE,)
+
+
+def _bodiless(**held) -> Feature:
+    """A base feature cadmpeg gives neither a body nor a mesh for, with Fusion's own record of it."""
+    stored = {"bodies": [], "tessellations": [], "origin": {"kind": "base"}}
+    doc = document([{**feature(BASE_F, "Base Feature1", "stored", stored), "native_ref": "scope#1"}])
+    lists = {"body_reference_records": [], "body_entity_suffixes": [], "result_records": []}
+    scope = {"id": "scope#1", "base_feature_construction": {**lists, **held}, "result_sketches": [7, 8]}
+    doc["native"] = {"f3d": {"design_parameter_scopes": [scope]}}
+    return parse_cadir(doc).features[0]
+
+
+def test_a_base_feature_that_only_holds_sketches_makes_no_geometry():
+    base = _bodiless()
+    assert (base.definition_kind, base.outputs, base.sketches_held) == ("base_feature", (), 2)
+    with pytest.raises(NoGeometry, match="2 sketch"):
+        _map(_Engine(), base)
+
+
+def test_a_base_feature_whose_bodies_were_not_read_stays_opaque():
+    base = _bodiless(result_records=[41])
+    assert (base.definition_kind, base.sketches_held) == ("native", None)
 
 
 def _report(**over) -> dict:
