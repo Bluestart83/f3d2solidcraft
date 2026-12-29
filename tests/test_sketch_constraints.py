@@ -287,3 +287,18 @@ def test_an_offset_of_a_closed_outline_is_one_dimension_and_nothing_to_warn_of(t
         pytest.approx(p) for p in ([3, 3], [3, 7], [7, 3], [7, 7])
     ]
     assert not [w for w in warnings if "dimension" in w]
+
+
+def test_a_distance_between_two_lines_fusion_left_barely_out_of_parallel_drives(tools):
+    entities = [_line("low", (0, 0), (20, 0)), _line("high", (0, 8), (20, 8 + 5e-7))]
+    drawn, _, warnings = _changed(
+        tools,
+        entities,
+        [_held("fixed", entity="low")],
+        [_distance("d1", "low", "high")],
+        {"d1": 8.0},
+        {"d1": 9.0},
+    )
+    assert drawn["high"]["start_at"][1] == pytest.approx(9)
+    assert drawn["high"]["end_at"][1] == pytest.approx(9)
+    assert not [w for w in warnings if "dimension" in w]

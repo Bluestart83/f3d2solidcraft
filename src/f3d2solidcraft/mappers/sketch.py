@@ -481,6 +481,9 @@ JOINED = 1e-9
 MEASURE_TOLERANCE = 1e-5
 # How far from parallel two lines may be for a distance between them, as the sine of their angle.
 PARALLEL_TOLERANCE = 1e-9
+# How far, the same way, two lines may be from parallel where Fusion has a distance between them: its
+# solver leaves the lines it holds parallel that much out.
+NEARLY_PARALLEL = 1e-6
 
 # cadmpeg's kind of dimension -> the `type` `sketch.dimension` takes for it.
 _TYPES = {
@@ -742,15 +745,15 @@ def _line_angle(e: SketchEntity) -> float:
     return math.degrees(math.atan2(y1 - y0, x1 - x0)) % 180.0
 
 
-def _parallel(a: SketchEntity, b: SketchEntity) -> bool | None:
-    """Whether two drawn lines are parallel (`PARALLEL_TOLERANCE`), or None when one has no length."""
+def _parallel(a: SketchEntity, b: SketchEntity, within: float = PARALLEL_TOLERANCE) -> bool | None:
+    """Whether two drawn lines are parallel, or None when one has no length."""
     (ax0, ay0), (ax1, ay1) = _uv(a.geometry["start"]), _uv(a.geometry["end"])
     (bx0, by0), (bx1, by1) = _uv(b.geometry["start"]), _uv(b.geometry["end"])
     la, lb = math.dist((ax0, ay0), (ax1, ay1)), math.dist((bx0, by0), (bx1, by1))
     if la == 0.0 or lb == 0.0:
         return None
     sine = abs((ax1 - ax0) * (by1 - by0) - (ay1 - ay0) * (bx1 - bx0)) / (la * lb)
-    return sine <= PARALLEL_TOLERANCE
+    return sine <= within
 
 
 def _off_line(line: SketchEntity, at: tuple[float, float] | list[float]) -> float | None:
@@ -978,6 +981,21 @@ def _offset(
     return said + repeated
 
 
+def _made_parallel(ctx: Context, points: list[_Point], refs: list[_Ref]) -> list[_Ref]:
+    """What a distance between two lines measures, where they are only nearly parallel.
+
+    The engine takes it for an angle then. Fusion has a distance, so the lines are parallel to it: they
+    are held so, and the distance is measured from an end of the second.
+    """
+    lines = [r.entity for r in refs if r.entity is not None and r.entity.kind == "line"]
+    if len(lines) != 2 or _parallel(*lines) is not False or not _parallel(*lines, NEARLY_PARALLEL):
+        return refs
+    end = _point_at(points, tuple(_uv(lines[1].geometry["start"])))
+    if end is None or _constrain(ctx, "parallel", _PAIRED["parallel"], {"a": refs[0].id, "b": refs[1].id}):
+        return refs
+    return [end, refs[0]]
+
+
 def _typed(
     ctx: Context, sketch: Sketch, dims: list, points: list[_Point], placed: _Placed, tally
 ) -> list[str]:
@@ -1036,6 +1054,8 @@ def _typed(
                     raise _Skipped("the file does not say what it measures")
                 refs = [_resolve(ctx, by_id, points, x) for x in listed]
                 note = "; ".join(r.note for r in refs if r.note)
+            if kind == "distance":
+                refs = _made_parallel(ctx, points, refs)
             said = _apply(ctx, name, kind, refs, placed, tally, any(d.driven for d in dims))
         except _Skipped as why:
             reasons.append(why)
