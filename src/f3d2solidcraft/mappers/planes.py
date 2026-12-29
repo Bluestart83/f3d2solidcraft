@@ -5,6 +5,7 @@ from __future__ import annotations
 import math
 
 from f3d2solidcraft.mappers import Context, Unsupported, definition, register
+from f3d2solidcraft.mappers.params import embedded, negated
 from f3d2solidcraft.model import Feature
 
 # How square a normal has to be to an origin plane's own to count as parallel to it. Frames come out
@@ -41,6 +42,22 @@ _TILTS = {
     1: ("XY", "Y", lambda n: math.atan2(n[0], n[2]), lambda t: (math.cos(t), 0.0, -math.sin(t))),
     2: ("YZ", "Z", lambda n: math.atan2(n[1], n[0]), lambda t: (-math.sin(t), math.cos(t), 0.0)),
 }
+
+
+def _placed(ctx: Context, feature: Feature, at: float, along: float) -> str:
+    """Where the plane is along its base's axis, following the parameter Fusion offsets it by.
+
+    Fusion counts that distance along the plane's own normal (`along`, 1 or -1 on the axis), from a base
+    that can itself be off the origin: what is left of the place is the base's, and stays a number.
+    """
+    owned = [p for p in ctx.design.parameters if p.name in feature.parameters and p.role == "AlongDistance"]
+    computed = ctx.param_values.get(owned[0].name) if len(owned) == 1 else None
+    if computed is None or computed[1] != "mm":
+        return f"{at} mm"
+    name = ctx.param_names[owned[0].name]
+    moved = name if along > 0 else negated(name)
+    rest = at - along * computed[0]
+    return moved if abs(rest) <= SQUARE else f"{rest:.12g} mm + {embedded(moved)}"
 
 
 def _free_name(feature: Feature, ctx: Context) -> tuple[str, list[str]]:
@@ -92,7 +109,7 @@ def _tilted(feature: Feature, ctx: Context, flat: int, name: str) -> list[str]:
             },
             {
                 "command": "construct.plane.offset",
-                "params": {"base": helper, "offset": f"{step} mm", "name": name},
+                "params": {"base": helper, "offset": _placed(ctx, feature, step, 1.0), "name": name},
             },
         ]
     )
@@ -146,8 +163,8 @@ def map_work_plane(feature: Feature, ctx: Context) -> list[str]:
             )
         return renamed + _tilted(feature, ctx, flat[0], name)
     base, _ = next(entry for entry in _BASES if entry[1] == axis)
-    offset = frame.origin[axis]
-    ctx.engine.execute("construct.plane.offset", {"base": base, "offset": f"{offset} mm", "name": name})
+    offset = _placed(ctx, feature, frame.origin[axis], math.copysign(1.0, frame.normal[axis]))
+    ctx.engine.execute("construct.plane.offset", {"base": base, "offset": offset, "name": name})
     warnings = list(renamed)
     in_plane = [
         f"{_NAMES[other]}={frame.origin[other]:.6g}"

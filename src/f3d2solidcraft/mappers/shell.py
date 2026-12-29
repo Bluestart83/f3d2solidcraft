@@ -16,6 +16,7 @@ from __future__ import annotations
 from f3d2solidcraft.engine import CommandRefused
 from f3d2solidcraft.mappers import Context, Unsupported, definition, register
 from f3d2solidcraft.mappers.components import placed_point
+from f3d2solidcraft.mappers.params import follows
 from f3d2solidcraft.model import Feature
 
 #: How far from the common plane a bounding point may sit and still count as on it, in mm.
@@ -105,6 +106,10 @@ def _pick(ctx: Context, body: str, axis: int, where: float) -> dict:
     )
 
 
+def _thickness(ctx: Context, feature: Feature, spec) -> str:
+    return follows(ctx, feature, "innerThickness", spec.thickness_mm, "mm") or f"{spec.thickness_mm} mm"
+
+
 def _by_points(feature: Feature, ctx: Context, spec) -> list[str]:
     """A shell whose removed faces the file locates by a point inside each: picked by those points.
 
@@ -116,7 +121,12 @@ def _by_points(feature: Feature, ctx: Context, spec) -> list[str]:
     try:
         ctx.engine.execute(
             "solid.shell",
-            {"faces": points, "thickness": f"{spec.thickness_mm} mm", "direction": "inside", "body": body},
+            {
+                "faces": points,
+                "thickness": _thickness(ctx, feature, spec),
+                "direction": "inside",
+                "body": body,
+            },
         )
     except CommandRefused as exc:
         raise Unsupported(
@@ -135,7 +145,7 @@ def _closed(feature: Feature, ctx: Context, spec) -> list[str]:
     try:
         ctx.engine.execute(
             "solid.shell",
-            {"faces": [], "thickness": f"{spec.thickness_mm} mm", "direction": "inside", "body": body},
+            {"faces": [], "thickness": _thickness(ctx, feature, spec), "direction": "inside", "body": body},
         )
     except CommandRefused as exc:
         raise Unsupported(f"the engine cannot hollow {body!r} into a closed wall: {exc.message}") from None
@@ -198,7 +208,7 @@ def map_shell(feature: Feature, ctx: Context) -> tuple[str, list[str]] | list[st
             "solid.shell",
             {
                 "faces": [name],
-                "thickness": f"{spec.thickness_mm} mm",
+                "thickness": _thickness(ctx, feature, spec),
                 # `inside`, and NOT what `outward` literally maps to. Said out loud because this is a
                 # field the reader records and this mapper does not trust: the measurement above
                 # says the wall is inward, the file says `outward: true`, and **what `outward` means

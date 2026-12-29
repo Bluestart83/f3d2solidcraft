@@ -1,0 +1,66 @@
+"""Shells and offset planes keep following the parameter that sizes them."""
+
+import pytest
+
+from f3d2solidcraft.engine import Engine
+from f3d2solidcraft.mappers import Context
+from f3d2solidcraft.mappers.params import add_parameters
+from f3d2solidcraft.mappers.planes import map_work_plane
+from f3d2solidcraft.mappers.shell import map_shell
+from f3d2solidcraft.model import Design, Feature, Frame, Parameter, Shell
+
+
+def _context(eng, feature, parameter):
+    design = Design(source="", parameters=[parameter], sketches={}, features=[feature], bodies=[])
+    ctx = Context(eng, design, {}, {}, {}, {"b": "Body1"}, {})
+    add_parameters(ctx)
+    return ctx
+
+
+def test_a_shell_follows_its_thickness(tools):
+    feature = Feature(
+        ordinal=1,
+        name="Shell1",
+        tag="Shell",
+        definition_kind="shell",
+        suppressed=False,
+        outputs=("b",),
+        shell=Shell(1.0, False, closed=True),
+        parameters=("d1",),
+    )
+    with Engine(tools.solidcraft_cli) as eng:
+        eng.new_design()
+        eng.execute("solid.box", {"length": "10 mm", "width": "10 mm", "height": "10 mm"})
+        ctx = _context(eng, feature, Parameter("d1", "1 mm", "innerThickness", "mm", 1.0))
+        map_shell(feature, ctx)
+        eng.execute("parameters.change", {"name": "fusion_d1", "expression": "2 mm"})
+        assert eng.measure()["total"]["volume_mm3"] == pytest.approx(1000 - 6**3)
+
+
+@pytest.mark.parametrize(
+    ("normal", "at", "changed"),
+    [(1.0, 12.0, 14.0), (-1.0, 12.0, 10.0), (1.0, 5.0, 7.0)],
+    ids=["along the axis", "against it", "from the origin plane"],
+)
+def test_an_offset_plane_follows_its_distance_from_where_its_base_is(tools, normal, at, changed):
+    """The distance is 5 mm, along the plane's normal; the rest of its place is its base's."""
+    frame = Frame(origin=(0.0, 0.0, at), normal=(0.0, 0.0, normal), u_axis=(1.0, 0.0, 0.0))
+    feature = Feature(
+        ordinal=1,
+        name="Plane1",
+        tag="WorkPlane",
+        definition_kind="datum_plane",
+        suppressed=False,
+        outputs=(),
+        frame=frame,
+        parameters=("d1",),
+    )
+    with Engine(tools.solidcraft_cli) as eng:
+        eng.new_design()
+        ctx = _context(eng, feature, Parameter("d1", "5 mm", "AlongDistance", "mm", 5.0))
+        map_work_plane(feature, ctx)
+        eng.execute("parameters.change", {"name": "fusion_d1", "expression": "7 mm"})
+        eng.execute("sketch.create", {"plane": "Plane1", "name": "S"})
+        eng.execute("sketch.finish", {})
+        drawn = eng.call("inspect_design", {})["sketches"][0]["plane"]
+    assert drawn["origin"][2] == pytest.approx(changed)
