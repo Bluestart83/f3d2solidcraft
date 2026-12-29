@@ -61,8 +61,9 @@ The second needs no Fusion. Per parameter: `same`; `same_with_other_faces` (volu
 agree, the faces are split otherwise); `placed_otherwise_in_a_free_sketch` (the same matter elsewhere, from
 a sketch Fusion does not hold either); `different`; `no_effect_in_solidcraft`; `rebuild_error`; `missing`;
 `marked_in_fusion` (Fusion itself loses a reference, and the two then differ); `fails_in_both`,
-`fails_in_fusion_only`, `no_effect_in_either`, `driven_in_fusion`. Tolerances: 1 % of the change of volume
-plus 1e-5 of the volume, 0.01 mm on the box and the centre of mass, each a change from its own side's start.
+`fails_in_fusion_only`, `no_effect_in_either`, `driven_in_fusion`. Tolerances: 0.1 % of the change of volume
+plus 1e-6 of the volume (the noise measured between the two kernels is under 5e-7), 0.01 mm on the box and
+the centre of mass, each a change from its own side's start. `volume_gap` keeps how far each one is.
 
 A design is `proven` when at least one parameter was compared and none is different, placed otherwise,
 without effect, in error or missing. A conversion never says so by itself: its report line starts with

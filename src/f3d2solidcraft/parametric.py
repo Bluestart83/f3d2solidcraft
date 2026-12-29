@@ -496,11 +496,12 @@ def check_parameters(engine: Engine, saved: Path, reference: dict) -> ParameterC
             ours = None if rows is None else _solids(rows)
             said.result, said.detail = judge((before, after), (start, ours), pairs)
             said.detail = said.detail or error
+            gap = None
             if after is not None and ours is not None:
-                said.volume_gap = volume_gap((before, after), (start, ours), pairs)
+                gap = said.volume_gap = volume_gap((before, after), (start, ours), pairs)
             if change.get("unhealthy") and said.result in (DIFFERENT, NO_EFFECT, BUILD_ERROR):
                 said.result = MARKED
-            elif said.result == DIFFERENT and row.get("owner") in free and "volume" not in said.detail:
+            elif said.result == DIFFERENT and row.get("owner") in free and (gap or 0.0) <= VOLUME_SHARE:
                 said.result = LOOSE
             restored = engine.execute(
                 "parameters.change", {"name": there.name, "expression": shown[there.name]}
