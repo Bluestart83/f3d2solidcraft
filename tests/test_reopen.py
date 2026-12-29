@@ -73,11 +73,53 @@ def test_a_chamfer_named_after_a_body_that_goes_is_made_again(tools, tmp_path):
         assert check_reopened(engine, saved, [whole]) == []
 
 
+def test_a_projection_named_after_a_body_that_goes_is_linked_again(tools, tmp_path):
+    with Engine(tools.solidcraft_cli, [tmp_path]) as engine:
+        engine.new_design("twins")
+        _rimmed_block(engine, "Twin")
+        twin = engine.timeline_ids()
+        _rimmed_block(engine, "Part")
+        engine.execute("sketch.create", {"plane": "XY", "name": "S"})
+        sides = [(LENGTH / 2, 0), (LENGTH, WIDTH / 2), (LENGTH / 2, WIDTH), (0, WIDTH / 2)]
+        for x, y in sides:
+            engine.execute("sketch.project", {"refs": [{"edge": [x, y, HEIGHT + 1], "body": "Part"}]})
+        engine.execute("sketch.finish", {})
+        engine.execute("timeline.delete", {"features": twin})
+        assert [name for name, _ in engine.timeline_errors().values()] == ["S"]
+        assert repick_lost(engine) == ["S"]
+        saved = tmp_path / "part.sc"
+        engine.save(saved)
+        engine.open(saved)
+        assert engine.timeline_errors() == {}
+
+
+def test_a_sketch_is_linked_again_on_the_body_as_it_was_when_it_was_drawn(tools, tmp_path):
+    """A chamfer before it lost its edges too: linked first, the sketch would take the unchamfered ones."""
+    with Engine(tools.solidcraft_cli, [tmp_path]) as engine:
+        engine.new_design("twins")
+        _rimmed_block(engine, "Twin")
+        twin = engine.timeline_ids()
+        _rimmed_block(engine, "Part")
+        engine.execute(
+            "solid.chamfer", {"body": "Part", "edges": [[LENGTH / 2, 0, HEIGHT + 1]], "distance": 0.3}
+        )
+        engine.execute("sketch.create", {"plane": "XY", "name": "S"})
+        source = {"edge": [LENGTH / 2, 0.3, HEIGHT + 1], "body": "Part"}
+        engine.execute("sketch.project", {"refs": [source]})
+        sketch = engine.execute("sketch.finish", {})["sketch"]
+        engine.execute("timeline.delete", {"features": twin})
+        repick_lost(engine)
+        assert engine.timeline_errors() == {}
+        (line,) = engine.query("sketch.inspect", {"sketch": sketch})["curves"]
+        assert line["start_at"][1] == pytest.approx(0.3)
+
+
 class _Timeline:
     """A timeline whose failed features are cured by making them again, unless refused."""
 
     def __init__(self, errors: dict, made: dict, refused: tuple[int, ...] = ()):
         self.errors, self.made, self.refused, self.calls = errors, made, refused, []
+        self.links: dict = {}
 
     def timeline_errors(self):
         return {k: v for k, v in self.errors.items() if v}
@@ -112,6 +154,7 @@ class _DrawnFromAFace:
     def __init__(self, users: list[str]):
         self.made = {53: ("solid.extrude", {"faces": [[0, 0, 0]]})}
         self.sketch, self.users, self.deleted = 52, users, []
+        self.links: dict = {}
 
     def timeline_errors(self):
         gone = 52 in self.deleted

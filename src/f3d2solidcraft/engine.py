@@ -96,6 +96,9 @@ class Engine:
         self.unmeasurable: set[str] = set()
         # How each feature of the timeline was made, by its id: what `repick_lost` makes it again with.
         self.made: dict[int, tuple[str, dict]] = {}
+        # What each sketch projects from the model, by the sketch's id: (link, source), what
+        # `repick_lost` links again. A sketch that lost a source can no longer be asked.
+        self.links: dict[int, list[tuple[str, dict]]] = {}
         self.mutations = 0  # successful commands run, not undo steps (see undo_depth)
         self._proc: subprocess.Popen[str] | None = None
         self._lines: queue.Queue[str | None] = queue.Queue()
@@ -230,6 +233,10 @@ class Engine:
             and not command.startswith("timeline.")
         ):
             self.made[out["feature"]] = (command, params or {})
+        if command == "sketch.finish" and isinstance(out, dict) and isinstance(out.get("sketch"), int):
+            links = self.query("sketch.inspect", {"sketch": out["sketch"]}).get("links") or []
+            if links:
+                self.links[out["sketch"]] = [(link["id"], link["source"]) for link in links]
         return out
 
     def new_design(self, name: str | None = None) -> None:
@@ -431,6 +438,23 @@ def _used(engine: Engine, feature: int) -> bool:
     return any(engine.query("timeline.dependents", {"feature": feature}).values())
 
 
+def _relink(engine: Engine, sketch: int) -> None:
+    """Link a sketch's projections again to what is at the point each was taken from.
+
+    `sketch.repair_link` keeps the curves' ids and what is held to them.
+    """
+    engine.execute("sketch.edit", {"sketch": sketch})
+    for link, source in engine.links[sketch]:
+        if "at" not in source or "body" not in source:
+            continue  # a sketch's own curve, which no body takes with it
+        ref = {source["type"]: source["at"], "body": source["body"]}
+        try:
+            engine.execute("sketch.repair_link", {"link": link, "ref": ref})
+        except CommandRefused:
+            continue  # it stays lost, and what reads the timeline next says so
+    engine.execute("sketch.finish", {})
+
+
 def repick_lost(engine: Engine) -> list[str]:
     """Make again, in place, every feature that fails in the timeline; the names of those that build now.
 
@@ -438,7 +462,12 @@ def repick_lost(engine: Engine) -> list[str]:
     the coincident face of another body, even one the feature was told to leave alone: read on a
     private design, a sweep joined to one body gave it faces named after the reference beside it, a
     chamfer kept those names for its edges, and deleting the reference lost them. The points the
-    chamfer picks by are still on the same edges, so the same command finds them again.
+    chamfer picks by are still on the same edges, so the same command finds them again. A sketch that
+    projects such an edge is linked to it again (`_relink`).
+
+    In the order of the timeline: a pick is a point, and it finds the same edge only on the body as it
+    was, which takes the features before it. Where sketches are linked, all is computed again first, as
+    opening the saved file does: a sketch can look sound in the session and fail there.
 
     A feature drawn from a face has a sketch the engine made for it, on that face. Made again it gets
     another, and the first stays with its lost face: it goes too, once nothing uses it.
@@ -448,19 +477,27 @@ def repick_lost(engine: Engine) -> list[str]:
         drawn = engine.query("timeline.inspect", {"feature": feature}).get("definition") or {}
         return drawn.get("sketch") if isinstance(drawn.get("sketch"), int) else None
 
-    healed = []
-    for feature in list(engine.timeline_errors()):
-        still = engine.timeline_errors()  # making one again can cure the ones that build on it
-        if feature not in still or feature not in engine.made:
-            continue
-        command, params = engine.made[feature]
-        drawn = sketch_of(feature)
+    if engine.links:
+        engine.query("timeline.compute_all")
+    healed, tried = [], set()
+    while feature := next((f for f in engine.timeline_errors() if f not in tried), None):
+        tried.add(feature)
+        name = engine.timeline_errors()[feature][0]
+        drawn = None
         try:
-            engine.execute("timeline.redefine", {"feature": feature, "command": command, "params": params})
+            if feature in engine.made:
+                command, params = engine.made[feature]
+                drawn = sketch_of(feature)
+                again = {"feature": feature, "command": command, "params": params}
+                engine.execute("timeline.redefine", again)
+            elif feature in engine.links:
+                _relink(engine, feature)
+            else:
+                continue
         except CommandRefused:
             continue  # it stays failed, and what reads the timeline next says so
         if feature not in engine.timeline_errors():
-            healed.append(still[feature][0])
+            healed.append(name)
         if drawn is not None and drawn != sketch_of(feature) and not _used(engine, drawn):
             engine.execute("timeline.delete", {"features": [drawn]})
     return healed

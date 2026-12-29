@@ -531,7 +531,8 @@ class Oracle:
 
         A no-op once it has succeeded, so a `try/finally` and a `with` block may guard the same
         oracle without the second delete being refused. A feature that had picked an edge or a face
-        under a name of the reference's loses it with the delete, and is made again (`repick_lost`).
+        under a name of the reference's loses it with the delete, and is made again (`repick_lost`); a sketch that projects one is
+        linked to it again.
         """
         if self._closed:
             return
