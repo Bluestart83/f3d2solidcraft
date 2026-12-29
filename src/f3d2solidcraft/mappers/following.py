@@ -111,9 +111,9 @@ def _level(ctx: Context, on: StandsOn) -> str | None:
 def _mark(ctx: Context, point, normal, on: StandsOn) -> tuple[str, dict, list[float]] | None:
     """What of a rebuilt body tells a place, how to pick it and the way it runs across the normal.
 
-    For a whole face, a straight edge in its plane, or a vertex there where it has none, as a round one.
-    Of several, the one the fewest features made, then the shortest name: the engine finds again what
-    one feature made whatever the others become. Else the vertex at the point.
+    A straight edge in the plane, or a vertex there where it has none, as a round face: any of a whole
+    face, else one at the point. Of several, the one the fewest features made, then the shortest name:
+    the engine finds again what one feature made whatever the others become.
     """
 
     def off(p) -> float:
@@ -123,19 +123,21 @@ def _mark(ctx: Context, point, normal, on: StandsOn) -> tuple[str, dict, list[fl
         name = str(edge.get("name"))
         return len(set(_MADE_BY.findall(name))), len(name)
 
-    whole = on.whole
     live = set(ctx.engine.body_names())
     its = ctx.body_names.get(on.body)
     straight, ends = [], []
     for body in [its] if its in live else dict.fromkeys(n for n in ctx.body_names.values() if n in live):
         for edge in ctx.engine.query("model.edges", {"body": body}).get("edges") or []:
             a, b, mid = edge["start"], edge["end"], edge["mid"]
-            if whole and max(off(a), off(b), off(mid)) > VERTEX_DUST:
+            here = [p for p in (a, b) if on.whole or math.dist(p, point) <= VERTEX_DUST]
+            if not here or off(here[0]) > VERTEX_DUST:
                 continue
+            flat = max(off(a), off(b), off(mid)) <= VERTEX_DUST
             middle = [(p + q) / 2 for p, q in zip(a, b)]
-            if whole and math.dist(a, b) > VERTEX_DUST and math.dist(middle, mid) <= VERTEX_DUST:
+            if flat and math.dist(a, b) > VERTEX_DUST and math.dist(middle, mid) <= VERTEX_DUST:
                 straight.append((rank(edge), body, edge))
-            ends += [(rank(edge), body, p) for p in (a, b) if whole or math.dist(p, point) <= VERTEX_DUST]
+            if flat or not on.whole:
+                ends += [(rank(edge), body, p) for p in here]
     if straight:
         _, body, edge = min(straight, key=lambda s: s[0])
         length = math.dist(edge["start"], edge["end"])

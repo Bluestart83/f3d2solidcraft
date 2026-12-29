@@ -889,3 +889,23 @@ def test_a_feature_takes_the_name_the_user_gave_it_and_keeps_a_translated_one():
     data = {"timeline": [_item(i, *n) for i, n in enumerate(named)]}
     laid = definitions.overlay(design, data)
     assert [f.name for f in laid.features] == ["Sketch1", "lid", "front panel"]
+
+
+def test_a_plane_turned_about_an_edge_follows_it_past_the_fillet_that_shortens_it(tools, tmp_path):
+    """The edge's end is the fillet's too, and is another point once that one changes."""
+    frame = Frame((30.0, 0.0, 10.0), (1.0, 0.0, 0.0), (0.0, 1.0, 0.0))
+    ground = StandsOn((30.0, 18.0, 10.0), (1.0, 0.0, 0.0), whole=False)
+    sketch = dataclasses.replace(_sketch("d", *_square("d", 2, 2, 3)), frame=frame, stands_on=ground)
+    with Engine(tools.solidcraft_cli, [tmp_path]) as eng:
+        eng.new_design()
+        eng.execute("parameters.add", {"name": "w", "expression": "30 mm", "unit": "mm"})
+        eng.execute("parameters.add", {"name": "r", "expression": "2 mm", "unit": "mm"})
+        eng.execute("solid.box", {"length": "w", "width": 20, "height": 10, "corner": [0, 0, 0]})
+        (body,) = eng.body_names()
+        eng.execute("solid.fillet", {"edges": [[30, 20, 5]], "body": body, "radius": "r"})
+        ctx = Context(eng, Design("", [], {"d": sketch}, [], []), {}, {}, {}, {"b": body}, {})
+        build_sketch(sketch, "S", ctx)
+        eng.execute("parameters.change", {"name": "r", "expression": "3 mm"})
+        eng.execute("parameters.change", {"name": "w", "expression": "25 mm"})
+        plane = eng.query("sketch.inspect", {"sketch": "S"})["world_plane"]
+    assert plane["origin"][0] == pytest.approx(25.0)
