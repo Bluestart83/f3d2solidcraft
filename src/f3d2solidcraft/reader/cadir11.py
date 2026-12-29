@@ -758,6 +758,62 @@ def _witness_plane(selection: object) -> dict | None:
     return {"origin": list(origin), "normal": list(normal)}
 
 
+# How far apart two heights of a wall's edges may be, in mm, and be one level.
+_LEVEL = 1e-5
+
+
+def _flat_end(before: dict, after: dict, origin: tuple, normal: tuple) -> float | None:
+    """How far along a sketch's normal the walls an extrude left end, all on one plane, or None.
+
+    The walls are the faces its state has and the one before has not that run along the normal. Every
+    edge of theirs lies level, on the sketch's plane or on the end's, or runs from one to the other:
+    a wall cut by anything else (a round, a slanted face) gives no single end.
+    """
+    levels: set[int] = set()
+    for face in after["faces"]:
+        if face in before["faces"]:
+            continue
+        surface = _surface_of(after, face)
+        across = surface.get("normal") if surface["kind"] == "plane" else None
+        along = surface.get("axis") if surface["kind"] == "cylinder" else None
+        if across is None and along is None:
+            continue
+        leaning = abs(sum(a * b for a, b in zip(across or along, normal, strict=True)))
+        if abs(leaning - (0.0 if across is not None else 1.0)) > _LEVEL:
+            continue
+        for edge in _face_edges(after, face):
+            points = _edge_points(after, edge, [0.0, 0.25, 0.5, 0.75, 1.0])
+            if points is None:
+                return None
+            heights = [sum((p - o) * n for p, o, n in zip(q, origin, normal, strict=True)) for q in points]
+            level = max(heights) - min(heights) <= _LEVEL
+            levels |= {round(h / _LEVEL) for h in (heights[:1] if level else (heights[0], heights[-1]))}
+    ends = {h for h in levels if abs(h) > 1}
+    return next(iter(ends)) * _LEVEL if len(ends) == 1 and len(levels) > 1 else None
+
+
+def _end_by_state(definition: dict, before: dict, after: dict, planes: dict[str, tuple]) -> None:
+    """Give a one-sided extrude to a face with no plane of its own the plane its walls end on.
+
+    cadmpeg can leave the face unread or resolve another one: read on a private design, a cylinder
+    narrower than the profile itself, for an extrude whose walls all end on one flat floor.
+    """
+    side = _dict(_dict(definition.get("extent")).get("side")).get("termination")
+    profile = definition["profile"].get("value")
+    sketch = profile if isinstance(profile, str) else _dict(profile).get("sketch")
+    if _dict(side).get("kind") != "to_face" or "plane" in side or sketch not in planes:
+        return
+    origin, normal = planes[sketch]
+    height = _flat_end(before, after, origin, normal)
+    if height is None:
+        return
+    end = [o + height * n for o, n in zip(origin, normal, strict=True)]
+    definition["extent"]["side"]["termination"] = {
+        "kind": "to_face",
+        "plane": {"origin": end, "normal": list(normal)},
+    }
+
+
 def _extrude(
     v: dict, values: _Values, entities: dict, loops: dict, before: dict, normals: dict[str, tuple]
 ) -> dict:
@@ -2332,6 +2388,12 @@ def translate(doc: dict) -> dict:
         for s in _list(design.get("sketches"))
         if (normal := _vec(_dict(_dict(_dict(s).get("plane")).get("resolved")).get("z_axis"))) is not None
     }
+    planes = {
+        s.get("id"): (origin, normals[s.get("id")])
+        for s in _list(design.get("sketches"))
+        if _dict(s).get("id") in normals
+        and (origin := _vec(_dict(_dict(s.get("plane")).get("resolved")).get("origin"))) is not None
+    }
     before = {arena: {} for arena in _ARENAS.values()}
     for ordinal, ident in enumerate(order):
         f = raw[ident]
@@ -2389,6 +2451,8 @@ def translate(doc: dict) -> dict:
                 record["definition"]["solid"] = left == "solid"
             if record["definition"].get("definition") == "revolve" and len(record["outputs"]) == 1:
                 record["definition"]["output_shape"] = _body_shape(after, record["outputs"][0])
+            if record["definition"].get("definition") == "extrude":
+                _end_by_state(record["definition"], before, after, planes)
             if record["definition"].get("definition") == "pattern":
                 record["definition"]["added"] = _added_surfaces(before, after)
             if record["definition"].get("definition") == "pattern" and _dict(

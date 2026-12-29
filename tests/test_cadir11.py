@@ -1759,3 +1759,50 @@ def test_a_sketch_text_is_read_with_its_words_font_and_height(height_in):
         "height_param": "d8",
         "angle": 0.5,
     }
+
+
+def _boxed_state(top) -> dict:
+    """A 10 mm square prism on the sketch's plane z = 5, its two walls across x drawn up to `top`."""
+    from f3d2solidcraft.reader.cadir11 import _ARENAS
+
+    state = {arena: {} for arena in _ARENAS.values()}
+    state["shells"]["s"], state["regions"]["r"] = {"region": "r"}, {"body": "b"}
+    for x, up in ((0.0, 1.0), (10.0, -1.0)):
+        corners = [(x, 0.0, 5.0), (x, 10.0, 5.0), (x, 10.0, top[1]), (x, 0.0, top[0])]
+        coedges = []
+        for i, (a, b) in enumerate(zip(corners, corners[1:] + corners[:1], strict=True)):
+            name = f"{x}{i}"
+            line = {"origin": _xyz(*a), "direction": _xyz(*(q - p for p, q in zip(a, b, strict=True)))}
+            state["curves"][name] = {"geometry": {"kind": "solved", "value": {"kind": "line", **line}}}
+            state["edges"][name] = {"carrier": {"curve": name, "param_range": [0.0, 1.0]}}
+            state["coedges"][name] = {"edge": name}
+            coedges.append(name)
+        plane = {"kind": "plane", "origin": _xyz(x, 0, 0), "normal": _xyz(up, 0, 0), "u_axis": _xyz(0, 1, 0)}
+        state["surfaces"][f"p{x}"] = {"geometry": {"kind": "solved", "value": plane}}
+        state["loops"][f"l{x}"] = {"boundary": {"kind": "ring", "coedges": coedges}}
+        state["faces"][f"f{x}"] = {"shell": "s", "surface": f"p{x}", "loops": {"loops": [f"l{x}"]}}
+    return state
+
+
+def test_an_extrude_whose_target_is_not_read_ends_where_the_files_walls_do():
+    from f3d2solidcraft.reader.cadir11 import _ARENAS, _end_by_state
+
+    empty = {arena: {} for arena in _ARENAS.values()}
+    planes = {SKETCH: ((0.0, 0.0, 5.0), (0.0, 0.0, 1.0))}
+
+    def ended(top, side):
+        definition = {
+            "extent": {"kind": "one_sided", "side": {"termination": side}},
+            "profile": {"kind": "sketch", "value": SKETCH},
+        }
+        _end_by_state(definition, empty, _boxed_state(top), planes)
+        return definition["extent"]["side"]["termination"]
+
+    cylinder = {"kind": "to_face", "surface": {"kind": "cylinder"}}
+    flat = {"origin": pytest.approx([0.0, 0.0, 1.0]), "normal": [0.0, 0.0, 1.0]}
+    assert ended((1.0, 1.0), {"kind": "to_face"}) == {"kind": "to_face", "plane": flat}
+    # A face of another shape than the end the file has is not the one it stopped at.
+    assert ended((1.0, 1.0), cylinder)["plane"] == flat
+    # Walls that end at a slant have no one end, and a side the file reads is left alone.
+    assert ended((1.0, 2.0), cylinder) == cylinder
+    assert ended((1.0, 1.0), {"kind": "blind", "length": 9.0}) == {"kind": "blind", "length": 9.0}
