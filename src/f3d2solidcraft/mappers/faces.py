@@ -106,6 +106,19 @@ def _same_surface(wanted: dict, face: dict, placement) -> bool:
     return False
 
 
+def _along_axis(wanted: dict, face: dict, placement) -> bool:
+    """Whether a face of the wanted cylinder can be the wanted face: its point is in that one's span.
+
+    The face itself always passes, so where it is the only one that does it is found.
+    """
+    low, high = wanted["span"]
+    origin = _placed(wanted["origin"], placement)
+    tip = _placed([o + a for o, a in zip(wanted["origin"], wanted["axis"])], placement)
+    axis = [t - o for t, o in zip(tip, origin)]
+    at = sum((p - o) * a for p, o, a in zip(face["point"], origin, axis)) / math.dist(axis, (0, 0, 0))
+    return low - SURFACE_DUST <= at <= high + SURFACE_DUST
+
+
 def found_faces(
     ctx: Context, surfaces: tuple[dict, ...], bodies: tuple[str, ...], verb: str, command: str
 ) -> tuple[str, list[list[float]], int]:
@@ -138,6 +151,8 @@ def found_faces(
         if inside is not None and found:
             points.append(_placed(inside, placement))
             continue
+        if len(found) > 1 and wanted.get("span"):
+            found = [f for f in found if _along_axis(wanted, f, placement)]
         if len(found) != 1:
             raise Unsupported(
                 f"the {wanted['kind']} this {verb} is the surface of {len(found)} faces of {name}"

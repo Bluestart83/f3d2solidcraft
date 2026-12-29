@@ -762,6 +762,7 @@ def _extrude(
         if isinstance(termination.get("surface"), dict)
         else None,
         to_face_body=_name(termination.get("body")),
+        to_face_extended=termination.get("extend") is True,
         regions=_regions(value),
         trimmed_regions=len(trimmed),
         trimmed_boundaries=tuple(_boundary(r) for r in trimmed),

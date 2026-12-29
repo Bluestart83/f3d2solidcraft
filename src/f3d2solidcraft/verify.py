@@ -115,6 +115,53 @@ def compare(original: list[dict], converted: list[dict]) -> Verification:
     return v
 
 
+# How far a body's box in cadmpeg's STEP may be from Fusion's, in mm, and still be that body.
+_SAME_BOX = 0.1
+
+
+def settle_by_fusion(
+    v: Verification, original: list[dict], converted: list[dict], measured: list[dict]
+) -> list[str]:
+    """Match what the STEP leaves apart by Fusion's own measure of each body, and say so.
+
+    The reference is cadmpeg's STEP of the file, and its reading is only as good as its edges: on a
+    private design they lie up to 0.04 mm off the faces of a loft, which moves the volume read by
+    0.1 %. Fusion's own measure of the body (`scripts/fusion_definitions.py`) is what that stands for.
+    So a converted body with no match is taken for an original one with none when both have the box of
+    one body Fusion measured and the converted one its volume and centre of mass as well, to the same
+    tolerances. Nothing the STEP already matches is asked again.
+    """
+    ours = {b["name"]: b for b in original}
+    built = {b["name"]: b for b in converted}
+    said = []
+    for body in measured:
+        if not body.get("volume") or not body.get("centre") or not body.get("box"):
+            continue
+        low, high = body["box"]
+        truth = {
+            "volume_mm3": body["volume"],
+            "center_of_mass": body["centre"],
+            "bbox": {"min": low, "max": high},
+            "faces": body.get("faces"),
+        }
+        stands = [n for n in v.extra if same_body(truth, built[n], faces=False)]
+        missing = [n for n in v.missing if _boxed(ours[n]["bbox"], low + high)]
+        if len(stands) != 1 or len(missing) != 1:
+            continue
+        v.extra.remove(stands[0])
+        v.missing.remove(missing[0])
+        v.matched.append(BodyMatch(missing[0], stands[0], body.get("faces") == built[stands[0]]["faces"]))
+        said.append(
+            f"{stands[0]} is verified by Fusion's own measure of '{body.get('name')}', "
+            f"{body['volume']:.3f} mm3: cadmpeg's STEP of it reads {ours[missing[0]]['volume_mm3']:.3f}"
+        )
+    return said
+
+
+def _boxed(box: dict, corners: list[float]) -> bool:
+    return all(abs(a - b) <= _SAME_BOX for a, b in zip(box["min"] + box["max"], corners))
+
+
 def native_names(ctx: Context, result: ReplayResult) -> set[str]:
     """Bodies in the design now that the replay built (everything but the fallback imports)."""
     return set(ctx.engine.body_names()) - set(result.imported_bodies)

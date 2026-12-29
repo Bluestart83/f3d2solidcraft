@@ -716,7 +716,8 @@ def _limit(limit: object, values: _Values, normal: tuple | None = None, before: 
         # A curved face: its surface as the witness gives it and the body it lies on in the input
         # state, so the mapper finds it on the rebuilt body and stops at it.
         curved = _witness_face(_dict(value).get("target"), before)
-        return {"kind": "to_face", **curved} if curved is not None else {"kind": "to_face"}
+        extend = {"extend": values.flag(_dict(value).get("extend")) is True}
+        return {"kind": "to_face", **curved, **extend} if curved is not None else {"kind": "to_face"}
     if kind == "to_point":
         point = _vec(_dict(value).get("resolved"))
         if point is None or normal is None:
@@ -1713,10 +1714,27 @@ def _surface_of(state: dict, face: str) -> dict:
         return {**plane, "inside": drawn["point"]} if drawn is not None else plane
     if kind == "cylinder":
         fields = {"origin": _vec(surface.get("origin")), "axis": _vec(surface.get("axis"))}
-        return {"kind": kind, **fields, "radius": _number(surface.get("radius"))}
+        found = {"kind": kind, **fields, "radius": _number(surface.get("radius"))}
+        # Two faces can lie on one cylinder: how far along its axis this one runs tells them apart.
+        span = _axial_span(state, face, *fields.values()) if None not in fields.values() else None
+        return {**found, "span": span} if span is not None else found
     if kind == "sphere":
         return {"kind": kind, "center": _vec(surface.get("center")), "radius": _number(surface.get("radius"))}
     return {"kind": kind or "unknown"}
+
+
+def _axial_span(state: dict, face: str, origin: tuple, axis: tuple) -> tuple[float, float] | None:
+    """The least and greatest place of a face's edges along an axis, in mm from its origin."""
+    edges = [_edge_points(state, e, [0.0, 0.25, 0.5, 0.75, 1.0]) for e in _face_edges(state, face)]
+    if not edges or None in edges:
+        return None
+    length = math.sqrt(sum(a * a for a in axis))
+    places = [
+        sum((p - o) * a for p, o, a in zip(point, origin, axis, strict=True)) / length
+        for points in edges
+        for point in points
+    ]
+    return min(places), max(places)
 
 
 def _body_of_face(state: dict, face: str) -> str | None:

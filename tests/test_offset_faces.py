@@ -75,3 +75,16 @@ def test_a_surface_two_faces_of_the_body_share_is_refused():
 def test_a_surface_kind_this_does_not_identify_is_refused():
     with pytest.raises(Unsupported, match="torus"):
         _run(_Engine([PLANE]), surfaces=({"kind": "torus"},))
+
+
+def test_two_faces_of_one_cylinder_are_told_apart_by_how_far_along_its_axis_they_run():
+    """Read on a private design: a tab's rounded side lies on the cylinder of the wall under it."""
+    round_ = {"axis": [0.0, 0.0, 1.0], "origin": [0.0, 0.0, 0.0], "radius": 4.0}
+    wall = _face(1, [4.0, 0.0, 2.0], surface_type="cylinder", cylinder=round_)
+    tab = _face(2, [0.0, 4.0, 9.0], surface_type="cylinder", cylinder=round_)
+    side = {"kind": "cylinder", "origin": (0.0, 0.0, 20.0), "axis": (0.0, 0.0, -2.0), "radius": 4.0}
+    engine = _Engine([wall, tab])
+    _run(engine, surfaces=({**side, "span": (8.0, 14.0)},))
+    assert engine.moved[0][1]["faces"] == [[0.0, 4.0, 9.0]]
+    with pytest.raises(Unsupported, match="2 faces of Body1"):
+        _run(_Engine([wall, tab]), surfaces=(side,))

@@ -451,6 +451,8 @@ def _extent(ours: Extrude, start: dict, sides: list[dict], frame: Frame | None) 
             to_face_plane=side["plane"],
             to_face_surface=side["surface"],
             to_face_body=ours.target_bodies[0] if len(ours.target_bodies) == 1 else None,
+            # A chain of faces is what the profile stops at; a face alone is carried on past its edges.
+            to_face_extended=sides[0].get("chained") is not True,
             backward_sides=(side["backward"], ours.backward_sides[1]),
         )
         parts.append(f"where its first side stops ({side['said']})")

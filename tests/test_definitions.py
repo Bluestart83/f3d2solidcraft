@@ -375,3 +375,27 @@ def test_a_file_that_is_no_sidecar_is_refused(tmp_path, data):
     path.write_text(json.dumps(data), encoding="utf-8")
     with pytest.raises(ValueError, match=r"x\.json"):
         definitions.load(path)
+
+
+def _measured(name, volume, high=(10.0, 10.0, 10.0), centre=(5.0, 5.0, 5.0)) -> dict:
+    box = {"min": [0.0, 0.0, 0.0], "max": list(high)}
+    return {"name": name, "volume_mm3": volume, "bbox": box, "center_of_mass": list(centre), "faces": 6}
+
+
+@pytest.mark.parametrize(("fusion", "settled"), [(1000.0, True), (1005.0, False)])
+def test_a_body_the_step_reads_off_is_settled_by_fusions_own_measure(fusion, settled):
+    """The STEP reads 1005 mm3: only where Fusion itself says 1000 is the converted body the body."""
+    from f3d2solidcraft.verify import compare, settle_by_fusion
+
+    original, converted = [_measured("step", 1005.0)], [_measured("built", 1000.0)]
+    v = compare(original, converted)
+    assert not v.ok
+    body = {
+        "name": "Corps1",
+        "volume": fusion,
+        "centre": [5.0, 5.0, 5.0],
+        "box": [[0.0] * 3, [10.0] * 3],
+        "faces": 6,
+    }
+    said = settle_by_fusion(v, original, converted, [body])
+    assert v.ok is settled and bool(said) is settled

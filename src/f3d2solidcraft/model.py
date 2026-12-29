@@ -176,6 +176,8 @@ class Extrude:
     # identify it, as `FaceMotion.face_surfaces`) and the body it lies on in the input state.
     to_face_surface: dict | None = None
     to_face_body: str | None = None
+    # Whether a profile wider than that face ends on its surface carried on past its edges.
+    to_face_extended: bool = False
     distance_param: str | None = None  # Fusion parameter name driving the distance
     # A two-sided extent's second side, the one against the direction: where it stops, how far, and
     # the parameter that drives it. `none` for a one-sided extent.
@@ -883,3 +885,5 @@ class Design:
     unpaired: list[str] = field(default_factory=list)
     # The colours the file binds to bodies and faces.
     paints: list[Paint] = field(default_factory=list)
+    # Fusion's own measure of each body of the finished design, where its sidecar gives them.
+    measured_by_fusion: list[dict] = field(default_factory=list)

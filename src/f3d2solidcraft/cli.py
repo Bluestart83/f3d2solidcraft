@@ -35,6 +35,7 @@ from f3d2solidcraft.verify import (
     compare,
     driving_parameter,
     original_bodies,
+    settle_by_fusion,
 )
 from f3d2solidcraft.visibility import hide_what_fusion_hides
 
@@ -175,8 +176,10 @@ def _defined(design: Design, f3d: Path, source: Path | None) -> Design:
     sidecar = definitions.find(source, f3d) if source is not None else None
     if sidecar is None:
         return design
-    laid = definitions.overlay(design, definitions.load(sidecar))
+    data = definitions.load(sidecar)
+    laid = definitions.overlay(design, data)
     filled = sum(1 for f in laid.features if f.from_fusion)
+    laid.measured_by_fusion = data.get("bodies") or []
     laid.warnings.append(f"{filled} feature(s) completed from Fusion's own definitions ({sidecar.name})")
     return laid
 
@@ -286,6 +289,10 @@ def convert(
                 if original is not None
                 else Verification(unverified=_unverified(design))
             )
+            if original is not None and not verification.ok:
+                fallback_warnings += settle_by_fusion(
+                    verification, original, converted, design.measured_by_fusion
+                )
             verification.rebuild_error = rebuild_error
             verification.placements_lost = placements_lost
             verification.rebuild_parameter = rebuild_parameter

@@ -352,7 +352,7 @@ def _reach(ctx: Context, feature: Feature) -> tuple[dict, list[str]]:
             ctx, (ex.to_face_surface,), (ex.to_face_body or "",), "extrude stops at", "solid.extrude"
         )
         said = f"to_face read as the {ex.to_face_surface.get('kind')} face it stops at, picked at {point}"
-        return {"to": point}, [said]
+        return {"to": point, **({"extend_to_face": True} if ex.to_face_extended else {})}, [said]
     if ex.termination == "to_face":
         reach = _to_face_distance(ctx, feature)
         distance = f"{reach:.10g} mm"

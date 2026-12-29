@@ -1667,7 +1667,10 @@ def test_an_extrude_to_a_curved_face_reads_its_surface_and_body_in_the_input_sta
     face = {"target": {"kind": "native", "value": {}}, "resolved": [{"kind": "face", "value": "f8"}]}
     end = {
         "kind": "to_geometry",
-        "value": {"target": {"at": {"kind": "input"}, "picks": {"kind": "named", "value": [face]}}},
+        "value": {
+            "target": {"at": {"kind": "input"}, "picks": {"kind": "named", "value": [face]}},
+            "extend": literal(True),
+        },
     }
     span = {"kind": "between", "start": {"kind": "at_origin"}, "end": end}
     picks = [region([use(c) for c, _, _ in SQUARE])]
@@ -1685,11 +1688,13 @@ def test_an_extrude_to_a_curved_face_reads_its_surface_and_body_in_the_input_sta
     ]
     ex = parse_cadir(doc).features[2].extrude
     assert (ex.termination, ex.to_face_plane, ex.to_face_body) == ("to_face", None, "f3d:brep:entity#1")
+    assert ex.to_face_extended
     assert ex.to_face_surface == {
         "kind": "cylinder",
         "origin": (0.0, 0.0, 0.0),
         "axis": (0.0, 0.0, 1.0),
         "radius": 2.0,
+        "span": (7.0, 7.0),
     }
 
 
