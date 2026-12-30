@@ -394,9 +394,8 @@ sweep of a turned square gives the calculated volume.
 
 - The recorder reads each change from an import of its own. 17 parameters of 5 designs read otherwise than before.
   Three that Fusion was said to mark as faulty are healthy, so they now count, and they are wrong here: two in a sketch
-  Fusion leaves partly free, one a tapered base whose later sketches report conflicting constraints. Not explained then;
-  explained in lot 9, which corrects this line
-  further, not fixed.
+  Fusion leaves partly free, one a tapered base whose later sketches report conflicting constraints. Not explained
+  then: lot 9 does, and corrects this line.
 - One link to a whole face is kept when the engine cuts its outline into other curves, and when the outline is long
   (past some number of curves the engine names them in the link alone, not in `created`).
 - An arc of an ellipse that ends on its axes keeps them: centre, axis ends and tangent corners are held, so its
