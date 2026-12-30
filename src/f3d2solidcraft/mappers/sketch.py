@@ -1273,9 +1273,12 @@ def _draw_text(ctx: Context, e: SketchEntity) -> tuple[dict, list[str]]:
     height = named_length(ctx, g.get("height_param"), g["height"]) or f"{g['height']:.10g} mm"
     u0, v0, u1, v1 = g["box"]
     side = (u1 - u0, v1 - v0)
-    params["font"], (low, high), warnings = fonts.drawn(
-        params["font"], lambda font: _text_box(ctx, {**params, "font": font, "height": height}), side
-    )
+
+    def measured(font: str) -> fonts.Box:
+        box = _text_box(ctx, {**params, "font": font, "height": height, "angle": "0 deg"})
+        return _fusion_box(box, g.get("angle") or 0.0, from_baseline=g.get("layout") is None)
+
+    params["font"], (low, high), warnings = fonts.drawn(params["font"], measured, side)
     wide, tall = high[0] - low[0], high[1] - low[1]
     scale, off = fonts.scaled((low, high), side)
     if off > fonts.OUTLINE_TOLERANCE:
@@ -1322,6 +1325,19 @@ def _name(feature: Feature, ctx: Context) -> str:
     if feature.name not in taken:
         return feature.name
     return next(
+def _fusion_box(box: fonts.Box, angle: float, from_baseline: bool) -> fonts.Box:
+    """The box Fusion gives a text whose outline has this one when it is level, about the same anchor.
+
+    Fusion turns the box with the text and gives what holds it, which is more than the turned letters
+    fill. That of a text without a layout starts at the baseline even where every letter is above it.
+    """
+    (x0, y0), (x1, y1) = box
+    y0 = min(y0, 0.0) if from_baseline else y0
+    c, s = math.cos(angle), math.sin(angle)
+    corners = [(c * x - s * y, s * x + c * y) for x in (x0, x1) for y in (y0, y1)]
+    return [min(p[i] for p in corners) for i in range(2)], [max(p[i] for p in corners) for i in range(2)]
+
+
         f"{feature.name} ({n})" for n in range(2, len(taken) + 3) if f"{feature.name} ({n})" not in taken
     )
 

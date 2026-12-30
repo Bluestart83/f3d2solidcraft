@@ -18,7 +18,7 @@ from f3d2solidcraft.mappers.extrude import map_extrude, picking
 from f3d2solidcraft.mappers.loft import map_loft
 from f3d2solidcraft.mappers.picks import _same_place
 from f3d2solidcraft.mappers.revolve import map_revolve
-from f3d2solidcraft.mappers.sketch import build_sketch
+from f3d2solidcraft.mappers.sketch import _draw_text, _text_box, build_sketch
 from f3d2solidcraft.model import (
     BoundaryUse,
     Design,
@@ -363,6 +363,29 @@ def test_a_text_stays_live_where_and_as_tall_as_fusion_draws_it(tools, tmp_path)
 
 def _parametric(eng, tmp, ours, parameters, base=None):
     """An extrude of a 10 mm square at z = 20 with these parameters of its own, and how to read it."""
+@pytest.mark.parametrize(("words", "angle"), [("+  -", 0.0), ("SH", 0.0), ("SH", 30.0), ("- -", -20.0)])
+def test_an_older_text_is_as_tall_as_its_letters_not_as_the_box_fusion_gives_it(tools, words, angle):
+    """Fusion's box of one starts at the baseline and turns with it: neither is the letters' own."""
+    turn = math.radians(angle)
+    with Engine(tools.solidcraft_cli) as eng:
+        eng.new_design()
+        ctx = _context(eng, _design())
+        letters = {"text": words, "font": "Arial", "height": "7 mm"}
+        level = _text_box(ctx, letters)
+        (x0, y0), (x1, y1) = level[0], level[1]
+        corners = [
+            (x * math.cos(turn) - y * math.sin(turn), x * math.sin(turn) + y * math.cos(turn))
+            for x in (x0, x1)
+            for y in (min(y0, 0.0), y1)
+        ]
+        us, vs = zip(*corners)
+        box = (min(us) + 3, min(vs) + 4, max(us) + 3, max(vs) + 4)
+        text = _text(words, height=9.8, angle=turn, layout=None, box=box)
+        drawn, warnings = _draw_text(ctx, text)
+        assert not warnings and drawn["at"] == pytest.approx([3, 4], abs=1e-6)
+        assert eng.query("expr.evaluate", {"expression": drawn["height"]})["value"] == pytest.approx(7)
+
+
     sketch = _sketch("a", *_square("a", 0, 0, 10), z=20.0)
     design = _design(ours, [sketch])
     kept = [Parameter(n, x, role, unit, None) for n, role, x, unit, _ in parameters]
