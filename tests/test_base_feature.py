@@ -124,6 +124,7 @@ def test_the_state_right_after_the_base_feature_is_what_it_holds():
 
 def test_a_lump_a_later_feature_lets_go_carries_the_body_it_becomes():
     base = parse_cadir(_two_lumps(TWO)).features[0]
+    assert base.output_shells == ()  # two shells of one body there, a body of its own each here
     assert base.outputs == (ONE,)
     assert [(p.of, p.body) for p in base.frozen] == [(ONE, ONE), (ONE, TWO)]
 

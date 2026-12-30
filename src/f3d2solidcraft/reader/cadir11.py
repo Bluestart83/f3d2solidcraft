@@ -2532,8 +2532,10 @@ def translate(doc: dict) -> dict:
                 record["outputs"] = [b for b in record["outputs"] if b in named or b in faced]
                 later = [s for i in order[ordinal + 1 :] if (s := states.at(i)) is not None]
                 record["definition"]["frozen"] = _frozen(doc, record["outputs"], after, later)
-            counts = _shell_counts(after)
-            record["output_shells"] = [counts.get(b) for b in record["outputs"]]
+            if record["definition"].get("definition") != "base_feature":
+                # A base feature's lumps are bodies of their own here, each checked against the file's.
+                counts = _shell_counts(after)
+                record["output_shells"] = [counts.get(b) for b in record["outputs"]]
             if record["definition"].get("definition") == "form":
                 record["definition"]["frozen"] = _frozen(doc, record["outputs"], after, [])
             if record["definition"].get("definition") == "patch":
