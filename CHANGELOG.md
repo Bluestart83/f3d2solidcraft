@@ -42,6 +42,8 @@
 - A symmetric extrude measured over its whole length is built, each side half of its parameter, and a sketch on
   its cap follows that half too.
 - With `--definitions`, an extrude of faces of a body, with no sketch at all, is built from the faces Fusion names.
+- A curve drawn right over another, a circle projected onto one the sketch has, is one boundary of a region
+  whichever of the two names it.
 - A feature that leaves a body as it was, where the file changes its faces, is never exact: a cut that ran out of
   the body took nothing and was reported so. A cut through everything now runs to the side the file's state
   shows it took.

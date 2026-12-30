@@ -660,14 +660,18 @@ def _engine_regions(ctx: Context, sketch_name: str) -> list[float]:
     return [float(p.get("area_mm2") or 0.0) for p in engine_profiles(ctx, sketch_name)]
 
 
-def _loop_curves(ctx: Context, sketch, index: int) -> frozenset[str]:
+def _loop_curves(ctx: Context, sketch, index: int, first: dict[str, str]) -> frozenset[str]:
     """The SolidCraft curve ids of one cadmpeg loop, as a set.
 
     Every curve of every edge, because an entity is not always one curve: a spline drawn as a chain
     of Bézier segments contributes all of them, which is what the engine's own region boundary
     lists. Taking one of them would make the loop match no region at all.
     """
-    return frozenset(curve for edge in sketch.profiles[index] for curve in ctx.curve_ids.get(edge.entity, ()))
+    return frozenset(
+        first.get(curve, curve)
+        for edge in sketch.profiles[index]
+        for curve in ctx.curve_ids.get(edge.entity, ())
+    )
 
 
 def _declared_region(
@@ -689,8 +693,10 @@ def _declared_region(
     trust: filling the holes is a decision the file does not make, and its only check — the area —
     cannot see it. Spec section 121 has the measurement on `corpus-01`'s ordinal 10.
     """
-    wanted_outer = _loop_curves(ctx, sketch, outer)
-    declared_holes = {_loop_curves(ctx, sketch, h) for h in holes}
+    first = _coincident(ctx, sketch)
+    profiles = _under_one_name(profiles, first)
+    wanted_outer = _loop_curves(ctx, sketch, outer, first)
+    declared_holes = {_loop_curves(ctx, sketch, h, first) for h in holes}
     if not wanted_outer:
         return None
     by_boundary: dict[frozenset[str], int] = {}
@@ -816,6 +822,12 @@ def _trimmed_picks(
         # because the alternative is not a wrong message, it is an extrude built from no profile at
         # all, reported `exact`.
         raise Unsupported("this extrude names no loop of the sketch and no trimmed boundary either")
+    first = _coincident(ctx, sketch)
+    profiles = _under_one_name(profiles, first)
+
+    def named(ring) -> frozenset[str]:
+        return frozenset(first.get(c, c) for s in ring for c in ctx.curve_ids.get(s.entity, ()))
+
     picks: list[int] = []
     for number, boundary in enumerate(boundaries):
         rings = holes[number] if number < len(holes) else ()
@@ -824,12 +836,12 @@ def _trimmed_picks(
                 "the file describes a region as a trimmed boundary and this reader could not read "
                 "its segments"
             )
-        wanted = frozenset(curve for s in boundary for curve in ctx.curve_ids.get(s.entity, ()))
+        wanted = named(boundary)
         if not wanted:
             raise Unsupported(
                 f"the trimmed boundary's {len(boundary)} segment(s) name no curve this converter drew"
             )
-        wanted_holes = {frozenset(c for s in ring for c in ctx.curve_ids.get(s.entity, ())) for ring in rings}
+        wanted_holes = {named(ring) for ring in rings}
         try:
             outer = boundary_polygon(sketch, boundary)
             hole_polygons = [boundary_polygon(sketch, ring) for ring in rings]
@@ -913,6 +925,59 @@ def _same_carrier(a, b) -> bool:
     return False
 
 
+def _coincident(ctx: Context, sketch) -> dict[str, str]:
+    """For each curve drawn right over another from end to end, the first of them drawn.
+
+    A circle projected onto one the sketch has already is two curves in one place. A region has one
+    boundary there, and the file and the engine each name it after either. Only curves that cover the
+    very same points are one: a line along part of another is `_traced_over`'s.
+    """
+    drawn = []
+    for order, entity in enumerate(sketch.entities):
+        curves = ctx.curve_ids.get(entity.id, ())
+        if len(curves) != 1:
+            continue
+        try:
+            points = entity_points(entity)
+        except UnsupportedGeometry:
+            continue
+        middle = [sum(p[k] for p in points) / len(points) for k in (0, 1)]
+        drawn.append((middle, order, entity, points, curves[0]))
+    drawn.sort(key=lambda d: (d[0][0], d[1]))
+
+    def same(a, b) -> bool:
+        if a[2].kind != b[2].kind or len(a[3]) != len(b[3]):
+            return False
+        return any(
+            all(math.dist(p, q) <= TRACED_ON for p, q in zip(a[3], points, strict=True))
+            for points in (b[3], b[3][::-1])
+        )
+
+    first: dict[str, str] = {}
+    for i, one in enumerate(drawn):
+        for other in drawn[i + 1 :]:
+            if other[0][0] - one[0][0] > TRACED_ON:
+                break
+            if same(one, other):
+                early, late = sorted((one, other), key=lambda d: d[1])
+                first[late[4]] = first.get(early[4], early[4])
+    return first
+
+
+def _under_one_name(profiles: list[dict], first: dict[str, str]) -> list[dict]:
+    """The engine's regions with every curve `_coincident` found named after the first of them."""
+    if not first:
+        return profiles
+    return [
+        {
+            **p,
+            "curves": [first.get(c, c) for c in p.get("curves") or ()],
+            "holes": [[first.get(c, c) for c in h] for h in p.get("holes") or ()],
+        }
+        for p in profiles
+    ]
+
+
 def _traced_over(
     ctx: Context, sketch, wanted: frozenset[str], holes: set[frozenset[str]], profiles: list[dict]
 ) -> list[int]:
@@ -953,9 +1018,13 @@ def _by_entities(ctx: Context, ex, profiles: list[dict]) -> list[int] | None:
     if not ex.region_picks or any(use.fragment_index is not None for ring in rings for use in ring):
         return None
 
+    sketch = ctx.design.sketches.get(ex.sketch)
+    first = _coincident(ctx, sketch) if sketch is not None else {}
+    profiles = _under_one_name(profiles, first)
+
     def curves(ring) -> frozenset[str] | None:
         ids = [ctx.curve_ids.get(use.entity) for use in ring]
-        return frozenset(c for found in ids for c in found) if all(ids) else None
+        return frozenset(first.get(c, c) for found in ids for c in found) if all(ids) else None
 
     built = [
         (frozenset(p.get("curves") or ()), frozenset(frozenset(h) for h in p.get("holes") or ()))

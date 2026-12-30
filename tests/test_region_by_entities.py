@@ -85,3 +85,27 @@ def test_a_ring_another_curve_splits_is_the_regions_inside_it():
     assert _by_entities(ctx, ring, [above, sliver, below]) == [0, 1]
     # Pieces that do not make up the ring's area are not taken for it.
     assert _by_entities(ctx, ring, [above, below]) is None
+
+
+def test_a_circle_drawn_right_over_another_is_one_boundary():
+    """Read on a private design: a circle projected onto one the sketch has. The file names the ring
+    after one of the two, its core after the other, and the engine does as it likes."""
+    from f3d2solidcraft.model import Sketch, SketchEntity
+
+    def circle(name, radius, u=0.0):
+        geometry = {"kind": "circle", "center": {"u": u, "v": 0.0}, "radius": radius}
+        return SketchEntity(name, "circle", False, geometry)
+
+    def picked(over, profiles):
+        entities = (circle("e1", 9.0), circle("e2", 4.0), over)
+        sketch = Sketch(id="s", frame=None, entities=entities, profiles=(), constraints=())
+        ctx = SimpleNamespace(curve_ids=CTX.curve_ids, design=SimpleNamespace(sketches={"s": sketch}))
+        return _by_entities(ctx, _extrude(_pick("e1", holes=[("e3",)]), _pick("e2")), profiles)
+
+    after_first = [{"curves": ["l1"], "holes": [["l2"]]}, {"curves": ["l2"], "holes": []}]
+    mixed = [{"curves": ["l1"], "holes": [["l3"]]}, {"curves": ["l3"], "holes": []}]
+    assert picked(circle("e3", 4.0), after_first) == [0, 1]
+    assert picked(circle("e3", 4.0), mixed) == [0, 1]
+    # A circle beside it or of another size is a curve of its own.
+    assert picked(circle("e3", 4.0, 0.01), after_first) is None
+    assert picked(circle("e3", 4.01), after_first) is None
