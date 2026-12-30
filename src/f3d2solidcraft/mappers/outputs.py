@@ -87,7 +87,13 @@ def whole_outputs(feature: Feature, ctx: Context, spare: tuple[str, ...]) -> lis
     beside its seed is one body in Fusion and two here. Left apart, every later feature worked on one of
     them and was reported exact. It is joined into the feature's body where there is one only, and that
     body must then be made of as many pieces as the file's: the state counts its shells and so does the
-    engine. A body short of a piece with nothing here to make it up is refused too.
+    engine. A body short of a piece, or with one the file has not (a stray piece, a cavity), is refused
+    too, whatever the feature.
+
+    Two pieces that meet along an edge only are one shell in Fusion, which keeps the edge once, and two
+    in SolidCraft's kernel, which keeps it for each: read on a private design, two tubes end to end on
+    one circle. The engine gives both counts of the edges, so what it counts twice is known, and each
+    such edge may make two of its shells one of the file's.
     """
     wanted = {
         ctx.body_names[body]: shells
@@ -96,7 +102,7 @@ def whole_outputs(feature: Feature, ctx: Context, spare: tuple[str, ...]) -> lis
     }
     named = set(ctx.body_names.values())
     pieces = [name for name in spare if name not in named]
-    if not wanted or not (pieces or any(shells > 1 for shells in wanted.values())):
+    if not wanted:
         return []
     said = []
     if pieces:
@@ -116,12 +122,13 @@ def whole_outputs(feature: Feature, ctx: Context, spare: tuple[str, ...]) -> lis
             "combine to the timeline"
         )
     for row in ctx.engine.body_readings(list(wanted)):
-        shells = (row.get("kernel") or {}).get("shells")
-        if shells is not None and (
-            shells < wanted[row["name"]] or (pieces and shells != wanted[row["name"]])
-        ):
+        kernel, file = row.get("kernel") or {}, wanted[row["name"]]
+        if (shells := kernel.get("shells")) is None:
+            continue
+        twice = (kernel.get("edges") or 0) - (row.get("edges") or 0)
+        if not max(1, shells - twice) <= file <= shells:
             raise Unsupported(
-                f"the file's body has {wanted[row['name']]} shells (separate pieces and cavities) after this "
-                f"feature and {row['name']!r} has {shells}"
+                f"the file's body has {file} shells (separate pieces and cavities) after this feature and "
+                f"{row['name']!r} has {shells}"
             )
     return said

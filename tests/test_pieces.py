@@ -119,6 +119,47 @@ def test_a_feature_that_leaves_a_piece_out_is_not_exact(tools, boxes):
     assert "2 shells" in result.features[0].detail and left == []
 
 
+def _two_boxes(at):
+    """One feature that leaves a body of two boxes, or of a box with another hollowed out of it."""
+
+    def build(feature, ctx):
+        first = ctx.engine.execute(
+            "solid.box", {"length": 10, "width": 10, "height": 10, "corner": [0, 0, 0]}
+        )
+        (body,) = first["created_bodies"]
+        inside = at == [2, 2, 2]
+        second = {**dict.fromkeys(("length", "width", "height"), 5 if inside else 10), "corner": at}
+        way = {"operation": "cut"} if inside else {"operation": "join", "touching": "one_body"}
+        ctx.engine.execute("solid.box", {**second, **way, "targets": [body]})
+        name_outputs(feature, ctx, {"created_bodies": [body]}, [])
+        return []
+
+    return build
+
+
+@pytest.mark.parametrize(
+    ("at", "shells", "status"),
+    [
+        ([20, 0, 0], 1, "fallback"),  # a stray piece
+        ([20, 0, 0], 2, "exact"),
+        ([2, 2, 2], 1, "fallback"),  # a cavity
+        ([2, 2, 2], 2, "exact"),
+        # Along one edge: one shell in Fusion, two here. At a corner, two in both.
+        ([10, 10, 0], 1, "exact"),
+        ([10, 10, 0], 2, "exact"),
+        ([10, 10, 10], 1, "fallback"),
+    ],
+)
+def test_a_body_with_a_piece_or_a_cavity_the_file_has_not_is_not_exact(
+    tools, monkeypatch, at, shells, status
+):
+    monkeypatch.setitem(MAPPERS, "__two", _two_boxes(at))
+    with Engine(tools.solidcraft_cli) as eng:
+        eng.new_design()
+        result, _ctx = replay(_design(_feature(0, "Boss", "__two", ("a",), (shells,))), eng)
+    assert [r.status for r in result.features] == [status]
+
+
 def test_a_new_output_never_takes_the_name_of_the_body_beside_it():
     feature = _feature(1, "Extrude2", "Extrude", ("a", "c"))
     ctx = Context(None, _design(), {}, {}, {}, {"a": "Body1"}, {})
