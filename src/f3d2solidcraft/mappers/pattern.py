@@ -6,9 +6,10 @@ import math
 
 from f3d2solidcraft.engine import CommandRefused, roll_back
 from f3d2solidcraft.mappers import Context, Unsupported, definition, register
-from f3d2solidcraft.mappers.faces import _same_surface, found_faces
+from f3d2solidcraft.mappers.faces import SURFACE_DUST, found_faces, surface_gap
 from f3d2solidcraft.mappers.outputs import name_outputs
 from f3d2solidcraft.mappers.params import named_length
+from f3d2solidcraft.mappers.sketch import MOVED
 from f3d2solidcraft.model import Feature
 
 
@@ -106,18 +107,46 @@ def _spreads(feature: Feature) -> list[dict]:
     raise Unsupported(f"this circular pattern stands its copies on {pattern.sides!r}, which is not read")
 
 
-def _misplaced(feature: Feature, ctx: Context, out: dict) -> int:
-    """How many surfaces of the file's copies no face of the bodies this pattern left lies on."""
+def _faces_of(ctx: Context, bodies) -> list[dict]:
+    return [f for b in dict.fromkeys(bodies) for f in ctx.engine.query("model.faces", {"body": b})["faces"]]
+
+
+def _gap(ctx: Context, wanted: dict, body: str, faces: list[dict]) -> float:
+    """How far the nearest of these faces is from a surface of a body of the file."""
     from f3d2solidcraft.mappers.components import holder_of, world_transform
 
+    placement = world_transform(ctx, holder_of(ctx, body) or "")
+    return min((surface_gap(wanted, f, placement) for f in faces), default=math.inf)
+
+
+def _drift(feature: Feature, ctx: Context) -> float:
+    """How far the bodies about to be repeated stand from the file's own, in mm, and so their copies may.
+
+    A copy is its seed moved, so it is off by what the seed is off by. Fusion leaves a sketch as its
+    solver left it, a little off its own dimensions, and the engine's solver meets them: read on a
+    private design, a line 1.3e-5 mm from the 2 mm its dimension states, in the file itself. Such a
+    sketch stands where the file has it within `MOVED`; a seed further off than that is another body,
+    and its copies are held to the file's surfaces themselves.
+    """
+    pattern = feature.pattern
+    seeds = set(pattern.seed_bodies) | set(pattern.seed_face_bodies)
+    seeds |= {b for f in ctx.design.features if f.item in pattern.seed_features for b in f.outputs}
+    held = [(s, b) for s, b in zip(pattern.held_surfaces, pattern.held_surface_bodies) if b in seeds]
+    live = set(ctx.engine.body_names())
+    faces = {b: _faces_of(ctx, [ctx.body_names[b]]) for b in seeds if ctx.body_names.get(b) in live}
+    off = max((_gap(ctx, s, b, faces.get(b, [])) for s, b in held), default=0.0)
+    return off if off <= MOVED else 0.0
+
+
+def _misplaced(feature: Feature, ctx: Context, out: dict, drift: float) -> int:
+    """How many surfaces of the file's copies no face of the bodies this pattern left lies on, but for
+    what the seed itself is off by (`_drift`)."""
     pattern = feature.pattern
     left = set(ctx.engine.body_names())
     bodies = [b for b in (out.get("created_bodies") or []) + (out.get("changed_bodies") or []) if b in left]
-    faces = [
-        face for b in dict.fromkeys(bodies) for face in ctx.engine.query("model.faces", {"body": b})["faces"]
-    ]
+    faces = _faces_of(ctx, bodies)
     return sum(
-        not any(_same_surface(wanted, f, world_transform(ctx, holder_of(ctx, body) or "")) for f in faces)
+        _gap(ctx, wanted, body, faces) > drift + SURFACE_DUST
         for wanted, body in zip(pattern.new_surfaces, pattern.new_surface_bodies)
     )
 
@@ -141,11 +170,12 @@ def _repeat(feature: Feature, ctx: Context, command: str, params: dict, warnings
         )
     if not pattern.new_surfaces:
         return ctx.engine.execute(command, {**params, **ways[0]})
+    drift = _drift(feature, ctx)
     depth, timeline = ctx.engine.undo_depth(), ctx.engine.timeline_ids()
     astray = 0
     for way in ways:
         out = ctx.engine.execute(command, {**params, **way})
-        astray = _misplaced(feature, ctx, out)
+        astray = _misplaced(feature, ctx, out, drift)
         if not astray:
             if pattern.sides is None and len(ways) > 1:
                 stands = "both sides" if way else "one side"

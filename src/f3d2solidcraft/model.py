@@ -465,6 +465,10 @@ class Pattern:
     # None where the file gives no state after it.
     new_surfaces: tuple[dict, ...] | None = None
     new_surface_bodies: tuple[str, ...] = ()
+    # The same surfaces of the file's state before the pattern, with their bodies: how far the rebuilt
+    # seed already stands from the file's is how far its copies may.
+    held_surfaces: tuple[dict, ...] = ()
+    held_surface_bodies: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)

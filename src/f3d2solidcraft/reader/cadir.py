@@ -614,7 +614,7 @@ def _pattern(defn: dict) -> Pattern:
     bodies = inner.get("bodies") if isinstance(inner.get("bodies"), list) else []
     faces = _dict(defn.get("faces"))
     axis = _dict(pattern.get("axis"))
-    added = _dict(defn.get("added"))
+    added, held = _dict(defn.get("added")), _dict(defn.get("held"))
     return Pattern(
         form=str(pattern.get("form") or "unknown"),
         pattern_kind=str(pattern.get("kind") or "unknown"),
@@ -639,6 +639,8 @@ def _pattern(defn: dict) -> Pattern:
         sides=pattern.get("sides") if isinstance(pattern.get("sides"), str) else None,
         new_surfaces=_surfaces(added.get("surfaces")) if added else None,
         new_surface_bodies=tuple(str(b or "") for b in added.get("bodies") or []),
+        held_surfaces=_surfaces(held.get("surfaces")),
+        held_surface_bodies=tuple(str(b or "") for b in held.get("bodies") or []),
     )
 
 

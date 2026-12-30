@@ -1179,6 +1179,19 @@ def _added_surfaces(before: dict, after: dict) -> dict:
     }
 
 
+def _held_surfaces(state: dict) -> dict:
+    """Each surface of a state that can be compared (`_surface_key`), once per body, and that body."""
+    held: dict[tuple, str] = {}
+    for face in state["faces"]:
+        key = _surface_key(state, face)
+        if key is not None:
+            held.setdefault((key, _body_of_face(state, face)), face)
+    return {
+        "surfaces": [_surface_of(state, f) for f in held.values()],
+        "bodies": [body for _, body in held],
+    }
+
+
 def _face_maker(seed: dict, before: dict, history: list[tuple[str, dict, dict]]) -> str | None:
     """The earlier feature that made exactly the seed faces' surfaces and nothing else, or None.
 
@@ -2530,6 +2543,7 @@ def translate(doc: dict) -> dict:
                 _end_by_state(record["definition"], before, after, planes)
             if record["definition"].get("definition") == "pattern":
                 record["definition"]["added"] = _added_surfaces(before, after)
+                record["definition"]["held"] = _held_surfaces(before)
             if record["definition"].get("definition") == "pattern" and _dict(
                 record["definition"].get("faces")
             ):

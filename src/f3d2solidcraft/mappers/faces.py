@@ -64,6 +64,12 @@ SURFACE_DUST = 1e-6
 
 def _same_surface(wanted: dict, face: dict, placement) -> bool:
     """Whether an engine face (`model.faces`) lies on the surface the file gives for a face."""
+    return surface_gap(wanted, face, placement) <= SURFACE_DUST
+
+
+def surface_gap(wanted: dict, face: dict, placement) -> float:
+    """How far an engine face lies from the surface the file gives for a face, in mm: infinite where it
+    is of another kind or turned otherwise, and for a kind that is not compared."""
 
     def at(point):
         if placement is None:
@@ -81,29 +87,27 @@ def _same_surface(wanted: dict, face: dict, placement) -> bool:
 
     kind = wanted.get("kind")
     if kind != face.get("surface_type"):
-        return False
+        return math.inf
     if kind == "sphere":
         sphere = face.get("sphere") or {}
-        return (
-            math.dist(at(wanted["center"]), sphere.get("center") or (math.inf,) * 3) <= SURFACE_DUST
-            and abs(wanted["radius"] - float(sphere.get("radius") or 0.0)) <= SURFACE_DUST
+        return max(
+            math.dist(at(wanted["center"]), sphere.get("center") or (math.inf,) * 3),
+            abs(wanted["radius"] - float(sphere.get("radius") or 0.0)),
         )
     if kind == "cylinder":
         cylinder = face.get("cylinder") or {}
         axis, origin = along(wanted["axis"]), at(wanted["origin"])
         offset = [a - b for a, b in zip(cylinder.get("origin") or (math.inf,) * 3, origin)]
         across = math.dist(_cross(offset, axis), (0, 0, 0)) / math.dist(axis, (0, 0, 0))
-        return (
-            parallel(axis, cylinder.get("axis") or (0, 0, 1))
-            and across <= SURFACE_DUST
-            and abs(wanted["radius"] - float(cylinder.get("radius") or 0.0)) <= SURFACE_DUST
-        )
+        if not parallel(axis, cylinder.get("axis") or (0, 0, 1)):
+            return math.inf
+        return max(across, abs(wanted["radius"] - float(cylinder.get("radius") or 0.0)))
     if kind == "plane":
         normal, origin = along(wanted["normal"]), at(wanted["origin"])
         point = face.get("point") or (math.inf,) * 3
         height = sum((p - o) * n for p, o, n in zip(point, origin, normal)) / math.dist(normal, (0, 0, 0))
-        return parallel(normal, face.get("plane_normal") or (0, 0, 0)) and abs(height) <= SURFACE_DUST
-    return False
+        return abs(height) if parallel(normal, face.get("plane_normal") or (0, 0, 0)) else math.inf
+    return math.inf
 
 
 def _along_axis(wanted: dict, face: dict, placement) -> bool:

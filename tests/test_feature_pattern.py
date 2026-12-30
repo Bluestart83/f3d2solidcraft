@@ -163,9 +163,10 @@ def _turned_box(degrees: float) -> dict:
     }
 
 
-def _three_boxes(tools, tmp_path, sides, at):
+def _three_boxes(tools, tmp_path, sides, at, off=0.0, held=()):
     """A box patterned to three over 100 degrees, checked by the faces the file has at `at`: where
-    the boxes stand, in degrees, and what the mapper said."""
+    the boxes stand, in degrees, and what the mapper said. The box is built `off` further out than the
+    file has it, and `held` are the faces of the file's own box."""
     pattern = Pattern(
         form="circular",
         pattern_kind="resolved",
@@ -179,6 +180,8 @@ def _three_boxes(tools, tmp_path, sides, at):
         sides=sides,
         new_surfaces=None if at is None else tuple(_turned_box(d) for d in at),
         new_surface_bodies=() if at is None else ("c",) * len(at),
+        held_surfaces=held,
+        held_surface_bodies=("b",) * len(held),
     )
     copies = Feature(
         ordinal=2,
@@ -192,8 +195,10 @@ def _three_boxes(tools, tmp_path, sides, at):
     design = Design(source="", parameters=[], sketches={}, features=[BOSS, copies], bodies=[])
     with Engine(tools.solidcraft_cli, [tmp_path]) as eng:
         eng.new_design()
-        eng.execute("solid.box", {"length": "4 mm", "width": "2 mm", "height": "2 mm", "corner": [10, -1, 0]})
-        ctx = Context(eng, design, {}, {}, {}, {}, {})
+        eng.execute(
+            "solid.box", {"length": "4 mm", "width": "2 mm", "height": "2 mm", "corner": [10 + off, -1, 0]}
+        )
+        ctx = Context(eng, design, {}, {}, {}, {"b": eng.body_names()[0]}, {})
         ctx.timeline_of[30] = tuple(eng.timeline_ids())
         said = map_pattern(copies, ctx)
         centres = [b["center_of_mass"] for b in eng.measure()["bodies"]]
@@ -225,3 +230,23 @@ def test_copies_that_do_not_stand_where_the_files_do_are_refused(tools, tmp_path
 def test_a_spread_the_file_does_not_state_and_nothing_tells_is_refused(tools, tmp_path):
     with pytest.raises(Unsupported, match="does not say on which sides"):
         _three_boxes(tools, tmp_path, None, None)
+
+
+def test_copies_are_as_far_from_the_files_as_their_seed_already_is(tools, tmp_path):
+    """The seed's sketch, solved, stands a little off the file's: so do the copies, and no further."""
+    angles, _said = _three_boxes(tools, tmp_path, "one", (50, 100), off=2e-5, held=(_turned_box(0),))
+    assert angles == [0, 50, 100]
+
+
+@pytest.mark.parametrize(
+    ("at", "off", "held"),
+    [
+        # nothing tells how far the seed is off, the copies are on the wrong side, the seed is another body
+        ((50, 100), 2e-5, ()),
+        ((-50, 50), 2e-5, (_turned_box(0),)),
+        ((50, 100), 5e-3, (_turned_box(0),)),
+    ],
+)
+def test_a_seed_a_little_off_excuses_nothing_else(tools, tmp_path, at, off, held):
+    with pytest.raises(Unsupported, match="do not stand where Fusion's do"):
+        _three_boxes(tools, tmp_path, "one", at, off=off, held=held)
