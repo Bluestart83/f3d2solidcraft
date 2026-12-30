@@ -270,6 +270,28 @@ def test_an_arc_of_an_ellipse_keeps_its_axes_and_answers_to_them(tools, turns, o
     assert not [w for w in warnings if "dimension" in w]
 
 
+def test_a_point_on_an_arc_of_an_ellipse_at_the_end_of_an_axis_sizes_it(tools):
+    """Fusion has no dimension of the short axis there but one to a point on the arc and on that axis."""
+    arc = {"center": _uv((0, 0)), "major": [1.0, 0.0], "radii": [10.0, 6.0], "range": [0.0, math.pi]}
+    entities = [
+        SketchEntity("arc", "ellipse", False, arc),
+        _point("c", (0, 0)),
+        _point("a", (10, 0)),
+        # Where a solver left it, not where the arc has it.
+        _point("b", (2e-6, 6 - 3e-6)),
+    ]
+    constraints = [
+        _held("coincident_loci", loci=[ORIGIN, _entity("c")]),
+        _held("horizontal_points", first=_entity("c"), second=_entity("a")),
+        _coincident("b", "arc"),
+    ]
+    drawn, _, warnings = _changed(
+        tools, entities, constraints, [_distance("d1", "c", "b")], {"d1": 6 - 3e-6}, {"d1": 5.0}
+    )
+    assert math.dist(drawn["arc"]["end_at"], (0, 0)) == pytest.approx(5, abs=1e-4)
+    assert not [w for w in warnings if "constraint" in w]
+
+
 def test_a_dimension_of_the_whole_axis_of_an_arc_of_an_ellipse_drives_it(tools):
     arc = {"center": _uv((0, 0)), "major": [1.0, 0.0], "radii": [10.0, 6.0], "range": [0.0, math.pi]}
     entities = [SketchEntity("arc", "ellipse", False, arc), _point("c", (0, 0)), _point("a", (10, 0))]

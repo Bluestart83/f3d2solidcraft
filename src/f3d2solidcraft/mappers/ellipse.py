@@ -11,7 +11,7 @@ from f3d2solidcraft.model import SketchEntity
 _QUARTER = math.pi / 2
 # How far an arc's end may be from an end of the ellipse's axes, in mm, and be that end: Fusion's solver
 # leaves an end it holds there within its own 1e-5 mm, across the short axis or along the long one.
-_ON_AXIS = 1e-4
+ON_AXIS = 1e-4
 
 _Flat = tuple[float, float]
 
@@ -43,7 +43,7 @@ def quarters(e: SketchEntity) -> int:
         math.dist(ellipse_at(e.geometry, t), ellipse_at(e.geometry, round(t / _QUARTER) * _QUARTER))
         for t in (first, last)
     )
-    return count if off <= _ON_AXIS else 0
+    return count if off <= ON_AXIS else 0
 
 
 def axis_ends(e: SketchEntity, major: bool) -> list[_Flat]:

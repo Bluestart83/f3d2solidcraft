@@ -19,7 +19,7 @@ from f3d2solidcraft.geometry import (
 )
 from f3d2solidcraft.mappers import Context, Unsupported, definition, fonts, register
 from f3d2solidcraft.mappers.components import holder_of, placed_frame
-from f3d2solidcraft.mappers.ellipse import axis_ends, hold_axes, joints, quarters
+from f3d2solidcraft.mappers.ellipse import ON_AXIS, axis_ends, hold_axes, joints, quarters
 from f3d2solidcraft.mappers.following import followed, turned_plane
 from f3d2solidcraft.mappers.params import embedded, named_length, negated
 from f3d2solidcraft.mappers.projected import link_point, link_projected
@@ -307,8 +307,12 @@ def _coincident(ctx: Context, sketch: Sketch, points: list[_Point], c) -> list[s
     curve as the file has them; one that does not was read wrong and would move the sketch.
     """
     by_id = {e.id: e for e in sketch.entities}
+    named = c.definition.get("entities") or c.definition["loci"]
+    tied = _on_axis_end(by_id, points, named)
+    if tied is not None:
+        return _constrain(ctx, "coincident", "sketch.constraint.coincident", dict(zip("ab", tied)))
     try:
-        refs = [_resolve(ctx, by_id, points, x) for x in c.definition.get("entities") or c.definition["loci"]]
+        refs = [_resolve(ctx, by_id, points, x) for x in named]
     except _Skipped as skipped:
         return [f"constraint coincident skipped: {skipped.detail}"]
     refs.sort(key=lambda r: r.at is None)
@@ -324,6 +328,23 @@ def _coincident(ctx: Context, sketch: Sketch, points: list[_Point], c) -> list[s
         how = "is not measured" if apart is None else f"is {apart:.3g} mm away"
         return [f"constraint coincident of {point.id} on {other.id} skipped: it {how} in the file"]
     return _constrain(ctx, "coincident", "sketch.constraint.coincident", {"a": point.id, "b": other.id})
+
+
+def _on_axis_end(by_id: dict[str, SketchEntity], points: list[_Point], named: list) -> list[str] | None:
+    """A point the file has on an arc of an ellipse at the end of an axis, and the arc's own point there.
+
+    The arc is several curves here, none of which is what the point is on; the place it is at is where two
+    of them meet or one ends.
+    """
+    entities = [by_id.get(n) if isinstance(n, str) else by_id.get(n.get("entity")) for n in named]
+    arc = next((e for e in entities if e is not None and quarters(e)), None)
+    point = next((e for e in entities if e is not None and e.kind == "point"), None)
+    at = _place_of(point) if arc is not None and point is not None else None
+    if at is None:
+        return None
+    ends = [p for major in (True, False) for p in axis_ends(arc, major) if math.dist(p, at) <= ON_AXIS]
+    found = [_point_at(points, p) for p in (at, *ends[:1])]
+    return [f.id for f in found] if len(found) == 2 and None not in found and found[0] != found[1] else None
 
 
 def _symmetric(ctx: Context, sketch: Sketch, points: list[_Point], c) -> list[str]:
