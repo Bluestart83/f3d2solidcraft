@@ -251,8 +251,8 @@ measures that, and only 4 designs passed it when this was written.
 - A sketch moves with the parameters its plane follows down to a fixed plane, or with the body it stands on,
   read by a driven dimension on an edge of its face.
 - An extrude stops at the face itself. Fusion counts the offset out of the face's body, so it stops short of
-  a face that looks back at the extrude: 6 of 6 clear cases, on 4 private designs. The offset from a vertex was
-  read once only, so it is not followed.
+  a face that looks back at the extrude: 6 of 6 clear cases, on 4 private designs. Lot 7 measured it on synthetic
+  parts in Fusion (32 extrudes): that holds, and from a vertex the offset counts along the sketch's normal.
 - Tapers and offsets at zero keep their parameter.
 
 **What cannot follow, and why**
@@ -280,3 +280,79 @@ measures that, and only 4 designs passed it when this was written.
 | outline of a font, 0.01 mm | what the verification allows a finished body's surface |
 | level measured from 100 body sizes behind | a dimension has no sign; tested from 0.5 mm to 30 m |
 | 1e-4 mm between Fusion's figures and the file's, 1e-5 mm for a vertex | numerical, both state full precision |
+
+## Lot 7: the parameters, proven against Fusion
+
+Bodies that match say nothing of the parameters, so each parameter of 18 converted private designs was changed
+alone, in Fusion and in the converted design, and every body compared (`test-protocol.md`, section 4).
+Measured on 2026-12-30, on the Mac, SolidCraft 0.77.0, cadmpeg main, source of `41f38f2`.
+
+**Result**
+
+- 382 of the 554 parameters that change something give Fusion's result.
+- 4 designs are proven: every effective parameter is right (4, 4, 5 and 25 of them).
+- 13 are not proven. Six have at least 78 % right, the worst has 19 %.
+- 1 has no parameter that changes a body in Fusion, so nothing can be proven of it.
+- No parameter counted right in the first full measure of the lot was lost on the way.
+
+**What was fixed**
+
+- The file's own sketch constraints are applied, and those Fusion states when the file lacks them. None is kept
+  that would move the sketch.
+- A projected curve or point is linked to the source Fusion states (face, edge, vertex, curve of another
+  sketch), an arc seen edge on included. A corner held to a projected point keeps that link.
+- An offset drives every curve of its chain. Sketch patterns and polygons stay what they are.
+- Each side of an extrude follows what it stops at, with Fusion's offset; planes, shells and tapers keep their
+  parameter, at zero too; a plane and the sketches on it share one parameter.
+- What a sketch or a feature picked on the reference body is linked again, in timeline order, when it goes.
+
+**What is left (172 parameters), and whose it is**
+
+| Cause | Parameters | Whose |
+|---|---|---|
+| one design whose last chamfer SolidCraft refuses: 10 features before it stay imported, so fixed | 48 | SolidCraft for the chamfer; its own causes not told apart |
+| sketch dimension, the result differs: 28 are in sketches Fusion leaves free, where the two solvers move different ends | 30 | SolidCraft for the 28 (neutral case kept), 2 not explained |
+| sketch dimension, error or no effect | 8 | not explained one by one |
+| a pick lost, mostly swept corner faces named by a running number | 21 | SolidCraft (neutral case kept) |
+| tangency weight of a fillet | 18 | SolidCraft has no such setting |
+| a changed taper makes a later feature lose its edge | 18 | SolidCraft naming (neutral case kept) |
+| fillet refused at the new size | 10 | SolidCraft |
+| a taper that gives another shape or none (To Object, two limits on one side) | 5 | SolidCraft cannot express it |
+| region Fusion picks again by its own rule | 3 | ambiguous in Fusion |
+| other: plane, extrude and shell distances, one turned plane | 11 | not explained one by one |
+
+**What changed in the reports**
+
+- `verification.ok` now speaks of the shape alone. It used to fail also when one nudged parameter broke the
+  rebuild. That is now a line of its own, which says `not proven against Fusion` until the check is run. A
+  parameter that breaks therefore no longer turns `ok` to false.
+- The exercise of the parameters has 30 s; what it did not try is said.
+
+**Expected values changed in existing tests since `afd888d`**
+
+| Test | Change | Why |
+|---|---|---|
+| parameter pairing | 15 to 25 extrude links, 23 to 35 and 26 to 28 sketch links | more follows: offsets, tapers at zero, distances to the origin |
+| parameter pairing | list of plain names dropped | it now checks that no restated name shows, which is the point of the test |
+| definitions | stop past a face, 7 to 9 mm | the offset counts out of the face's body, measured in Fusion on 32 neutral extrudes |
+| sketch dimensions | count of the driving dimensions | an offset drives a whole chain; the report's list and the sketches must still agree exactly |
+| split body | fixed point to keep a name dropped | it broke when the body outgrew the point; a test on the engine covers it |
+| cli, verify | one nudged parameter replaced by the exercise | see above |
+| loft, midpoint, engine, face profile | signature, wording or an added case | no expected result changed |
+
+**Gates, at `41f38f2`**
+
+Ruff clean. Plain suite 653 passed, 153 skipped. Public corpus suite 801 passed, 5 skipped. No failure.
+
+**Bench of the owner's exports (35 files), with Fusion's definitions, against the baseline `sc077-cadmpeg-main` (no definitions)**
+
+- 28 verified before, 28 now: two designs gained it, **two lost it**.
+- Lost, one: 15 features were imported and are now native (none imported any more), and all its bodies match but
+  for a 0.14 mm sliver on one, a SolidCraft fillet defect.
+- Lost, two: a cut text is now live, in the font found. The volume is 0.05 % off, but Fusion's outline of the text
+  is up to 0.04 mm off the font file's, and the centre of mass 0.013 mm off for 0.01 mm allowed. The tolerance
+  was not loosened to pass it.
+- Imported features go from 211 to 156, fewer in 8 designs, and no design has fewer native ones. One counts one
+  import more because a mesh the file holds is now listed; before, it was left out without a word.
+- Slower: 13 designs take longer, up to 156 s, and 6 use more memory, up to 3.9 GB. Up to 30 s of that is the
+  exercise of the parameters, the rest is features built instead of imported.
