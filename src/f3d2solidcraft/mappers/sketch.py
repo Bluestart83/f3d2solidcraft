@@ -19,7 +19,7 @@ from f3d2solidcraft.geometry import (
 )
 from f3d2solidcraft.mappers import Context, Unsupported, definition, fonts, register
 from f3d2solidcraft.mappers.components import holder_of, placed_frame
-from f3d2solidcraft.mappers.ellipse import axis_ends, hold_axes, quarters
+from f3d2solidcraft.mappers.ellipse import axis_ends, hold_axes, joints, quarters
 from f3d2solidcraft.mappers.following import followed, turned_plane
 from f3d2solidcraft.mappers.params import embedded, named_length, negated
 from f3d2solidcraft.mappers.projected import link_point, link_projected
@@ -80,11 +80,6 @@ def _draw(e: SketchEntity) -> list[dict]:
     raise Unsupported(f"sketch entity kind {e.kind}")
 
 
-# The widest piece of an elliptical arc drawn as one conic: a quarter turn of its parameter, well
-# inside the half turn where a conic's apex runs off to infinity.
-_CONIC_SPAN = math.pi / 2
-
-
 def _ellipse(e: SketchEntity) -> list[dict]:
     """A whole ellipse as `sketch.ellipse`; an arc of one as conics, exact.
 
@@ -94,8 +89,7 @@ def _ellipse(e: SketchEntity) -> list[dict]:
     drawn so and extruded 1 mm is 78.53981633974486 mm3 against pi * 25.
     """
     g = e.geometry
-    t0, t1, whole = ellipse_range(g)
-    if whole:
+    if ellipse_range(g)[2]:
         cx, cy = _uv(g["center"])
         mx, my = (float(c) for c in g["major"])
         a, b = (float(r) for r in g["radii"])
@@ -103,12 +97,9 @@ def _ellipse(e: SketchEntity) -> list[dict]:
         return [
             {"command": "sketch.ellipse", "params": {**params, "axes": False, "construction": e.construction}}
         ]
-    pieces = max(1, math.ceil((t1 - t0) / _CONIC_SPAN - 1e-12))
-    span = (t1 - t0) / pieces
-    w = math.cos(span / 2)
     out = []
-    for i in range(pieces):
-        start, end = t0 + i * span, t0 + (i + 1) * span
+    for start, end in pairwise(joints(e)):
+        w = math.cos((end - start) / 2)
         middle = ellipse_at(g, (start + end) / 2)
         cx, cy = _uv(g["center"])
         apex = [cx + (middle[0] - cx) / w, cy + (middle[1] - cy) / w]

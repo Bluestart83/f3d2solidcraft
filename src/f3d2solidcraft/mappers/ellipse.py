@@ -9,10 +9,26 @@ from f3d2solidcraft.mappers import Context
 from f3d2solidcraft.model import SketchEntity
 
 _QUARTER = math.pi / 2
-# How far an arc's end may be from an end of the ellipse's axes, in radians, and be that end: rounding.
-_ON_AXIS = 1e-9
+# How far an arc's end may be from an end of the ellipse's axes, in mm, and be that end: Fusion's solver
+# leaves an end it holds there within its own 1e-5 mm, across the short axis or along the long one.
+_ON_AXIS = 1e-4
 
 _Flat = tuple[float, float]
+
+
+def joints(e: SketchEntity) -> list[float]:
+    """Where an arc is cut for conics to draw it, ends included, as its ellipse's parameter.
+
+    At the ends of the axes where the arc itself ends on them, else in equal pieces of a quarter turn at
+    most, well inside the half turn where a conic's apex runs off to infinity.
+    """
+    first, last, _ = ellipse_range(e.geometry)
+    count = quarters(e)
+    if count:
+        start = round(first / _QUARTER)
+        return [first, *((start + i) * _QUARTER for i in range(1, count)), last]
+    count = max(1, math.ceil((last - first) / _QUARTER - 1e-12))
+    return [first + i * (last - first) / count for i in range(count + 1)]
 
 
 def quarters(e: SketchEntity) -> int:
@@ -21,15 +37,19 @@ def quarters(e: SketchEntity) -> int:
         return 0
     first, last, whole = ellipse_range(e.geometry)
     count = round((last - first) / _QUARTER)
-    if whole or count < 1 or abs(last - first - count * _QUARTER) > _ON_AXIS:
+    if whole or count < 1:
         return 0
-    return count if abs(first / _QUARTER - round(first / _QUARTER)) * _QUARTER <= _ON_AXIS else 0
+    off = max(
+        math.dist(ellipse_at(e.geometry, t), ellipse_at(e.geometry, round(t / _QUARTER) * _QUARTER))
+        for t in (first, last)
+    )
+    return count if off <= _ON_AXIS else 0
 
 
-def axis_ends(e: SketchEntity, major: bool) -> tuple[_Flat, _Flat]:
-    """The two ends of one axis of the ellipse, on the arc or not."""
-    turn = 0.0 if major else _QUARTER
-    return ellipse_at(e.geometry, turn), ellipse_at(e.geometry, turn + math.pi)
+def axis_ends(e: SketchEntity, major: bool) -> list[_Flat]:
+    """The ends of one axis of the ellipse that the arc reaches, where the arc has them."""
+    side = 0 if major else 1
+    return [ellipse_at(e.geometry, t) for t in joints(e) if round(t / _QUARTER) % 2 == side]
 
 
 def hold_axes(ctx: Context, name: str, e: SketchEntity, centre: str | None) -> list[tuple[str, _Flat]]:
