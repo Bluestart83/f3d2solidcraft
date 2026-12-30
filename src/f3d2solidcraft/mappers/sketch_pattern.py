@@ -52,6 +52,15 @@ def make_pattern(
         ctx.engine.undo()
         return "SolidCraft's copies are not where the file has them"
     ctx.curve_ids.update({e: (ids[0],) for e, ids in found.items()})
+    # A copy takes its seed's construction flag, and Fusion lets each copy have its own: one drawn solid
+    # where the file has a construction line cuts the regions it crosses.
+    solid = {r["id"]: not r.get("construction") for r in there}
+    for aside in (True, False):
+        turned = [
+            found[e.id][0] for e in wanted if e.construction is aside and solid[found[e.id][0]] is aside
+        ]
+        if turned:
+            ctx.engine.execute("sketch.construction", {"curves": turned, "value": aside})
     return None
 
 

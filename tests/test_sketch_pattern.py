@@ -1,6 +1,7 @@
 """A sketch's pattern, whose count and extent stay parameters of the converted design."""
 
 import math
+from dataclasses import replace
 
 import pytest
 
@@ -117,4 +118,23 @@ def test_a_pattern_too_large_for_the_engine_to_list_is_made_all_the_same(tools):
     }
     curves, warnings = _count(tools, entities, pattern, [], {})
     assert len(curves) == 200
+    assert not [w for w in warnings if "pattern" in w]
+
+
+@pytest.mark.parametrize("seed_aside", [False, True])
+def test_a_copy_keeps_its_own_construction_flag(tools, seed_aside):
+    """The seed's is not its copies': drawn solid, a construction copy cuts the regions it crosses."""
+    entities = [_circle("c0", 0.0, 0.0), _circle("c1", 6.0, 0.0), _circle("c2", 12.0, 0.0)]
+    entities[0] = replace(entities[0], construction=seed_aside)
+    entities[2] = replace(entities[2], construction=not seed_aside)
+    entities[1] = replace(entities[1], construction=seed_aside)
+    pattern = {
+        "kind": "linear_pattern",
+        "seed": ["c0"],
+        "instances": [{"index": [i], "entities": [f"c{i}"]} for i in (1, 2)],
+        "directions": [_direction(3, 12.0, angle=0.0, count_parameter=None, amount_parameter=None)],
+    }
+    curves, warnings = _count(tools, entities, pattern, [], {})
+    flags = {round(c["center_at"][0]): bool(c.get("construction")) for c in curves}
+    assert flags == {0: seed_aside, 6: seed_aside, 12: not seed_aside}
     assert not [w for w in warnings if "pattern" in w]
