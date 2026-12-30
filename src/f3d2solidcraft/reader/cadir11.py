@@ -27,6 +27,7 @@ from __future__ import annotations
 import json
 import math
 import re
+from collections import Counter
 from urllib.parse import unquote
 
 from f3d2solidcraft.geometry import (
@@ -2170,6 +2171,28 @@ def _body_shape(state: dict, body: str) -> dict:
     }
 
 
+def _shell_counts(state: dict) -> dict[str, int]:
+    """How many shells each body of a state is made of: one per separate piece and one per closed cavity.
+
+    Counted from the faces that hang together by their edges: the file can put the faces of two pieces
+    that touch nowhere in one region and one shell.
+    """
+    parent = {face: face for face in state["faces"]}
+
+    def root(face: str) -> str:
+        while parent[face] != face:
+            parent[face] = parent[parent[face]]
+            face = parent[face]
+        return face
+
+    first: dict[str, str] = {}
+    for coedge in state["coedges"].values():
+        edge, face = coedge.get("edge"), _dict(state["loops"].get(coedge.get("owner_loop"))).get("face")
+        if edge is not None and face in parent:
+            parent[root(face)] = root(first.setdefault(edge, face))
+    return dict(Counter(_body_of_face(state, face) for face in parent if root(face) == face))
+
+
 def _split_pieces(definition: dict, outputs: list[str], after: dict) -> list[dict]:
     """Each body a split by a plane leaves, with a point of it off the plane: what names its piece."""
     frame = _dict(_dict(_dict(definition.get("tool")).get("value")).get("frame"))
@@ -2492,6 +2515,8 @@ def translate(doc: dict) -> dict:
                 record["outputs"] = [b for b in record["outputs"] if b in named or b in faced]
                 later = [s for i in order[ordinal + 1 :] if (s := states.at(i)) is not None]
                 record["definition"]["frozen"] = _frozen(doc, record["outputs"], after, later)
+            counts = _shell_counts(after)
+            record["output_shells"] = [counts.get(b) for b in record["outputs"]]
             if record["definition"].get("definition") == "form":
                 record["definition"]["frozen"] = _frozen(doc, record["outputs"], after, [])
             if record["definition"].get("definition") == "patch":

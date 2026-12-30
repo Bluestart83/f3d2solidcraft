@@ -17,6 +17,7 @@ from f3d2solidcraft.mappers.components import (
     apply_placements,
     create_components,
 )
+from f3d2solidcraft.mappers.outputs import whole_outputs
 from f3d2solidcraft.mappers.params import add_parameters
 from f3d2solidcraft.mappers.sketch import build_sketch, dimension_report
 from f3d2solidcraft.model import Design, Feature
@@ -260,10 +261,13 @@ def replay(
         standing = choices.standing(ctx)
         # What this feature builds on may have been built another way: each is tried before giving up.
         others = [(c, c.at) for c in choices.concerned(ctx, f)] if ctx.choices else []
+        unnamed = ctx.orphan_bodies
         while True:
             refused = True
             try:
                 status, warnings = _returned(mapper(f, ctx))
+                spare = () if ctx.orphan_bodies is unnamed else ctx.orphan_bodies
+                warnings = warnings + whole_outputs(f, ctx, spare)
             except EngineError as exc:
                 if not isinstance(exc, CommandRefused):
                     raise  # the engine died or hung: nothing left to roll back into

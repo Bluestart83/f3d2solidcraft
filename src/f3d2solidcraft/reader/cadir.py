@@ -1348,6 +1348,7 @@ def parse_records(data: dict) -> CadirParts:
                 suppressed=bool(f.get("suppressed")),
                 outputs=outputs,
                 outputs_known=f.get("outputs_known") is True,
+                output_shells=tuple(f.get("output_shells") or ()),
                 sketch=(
                     (defn.get("sketch") or {}).get("sketch")
                     if kind == "sketch"

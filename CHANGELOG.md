@@ -30,6 +30,9 @@
   keeps one and it gives Fusion's outline. SolidCraft is then allowed to read that file's folder.
 - With `--definitions`, a plane turned about an edge follows its angle, a face with a long outline is projected
   as one link, and an arc of an ellipse that ends on its axes answers to their dimensions.
+- A mirror or pattern whose copy is one body with its seed in the file is joined to it. The copy was a body of
+  its own that nothing later could reach, and a combine then took the seed alone and was reported exact. Every
+  feature is now held to the bodies the file has after it: a piece left over or left out is never exact.
 
 ## 0.4.2
 
