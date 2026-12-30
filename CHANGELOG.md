@@ -42,6 +42,9 @@
 - A symmetric extrude measured over its whole length is built, each side half of its parameter, and a sketch on
   its cap follows that half too.
 - With `--definitions`, an extrude of faces of a body, with no sketch at all, is built from the faces Fusion names.
+- A feature that leaves a body as it was, where the file changes its faces, is never exact: a cut that ran out of
+  the body took nothing and was reported so. A cut through everything now runs to the side the file's state
+  shows it took.
 - A sketch that projects a face with a circle the outline cuts no longer stops on a `KeyError`.
 - The tangent handle of a spline is a construction line: drawn as an edge it cut the region the file names.
 

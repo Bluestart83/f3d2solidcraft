@@ -921,6 +921,33 @@ def _end_by_state(definition: dict, before: dict, after: dict, planes: dict[str,
     }
 
 
+def _side_by_state(definition: dict, before: dict, after: dict, planes: dict[str, tuple]) -> None:
+    """Turn a cut through everything to the side the file's state shows it took.
+
+    The direction the file states is the one its cuts take, but for one read on a private design: a sketch
+    on a face, a cut stated forward, out of the body, which Fusion made backward, through it. Every
+    vertex the cut left is then on the sketch's plane or behind it. Only a cut whose every new vertex is
+    on the side it is not stated to run on, and one at least off the plane, is turned.
+    """
+    extent, profile = definition["extent"], definition["profile"].get("value")
+    sketch = profile if isinstance(profile, str) else _dict(profile).get("sketch")
+    side = _dict(_dict(extent.get("side")).get("termination")).get("kind")
+    if definition["op"] != "cut" or extent.get("kind") != "one_sided" or side != "through_all":
+        return
+    if definition["start"].get("kind") != "profile_plane" or sketch not in planes:
+        return
+    origin, normal = planes[sketch]
+    turned = definition["direction"]["kind"] == "reversed_profile_normal"
+    way = -1.0 if turned else 1.0
+    heights = []
+    for vertex, record in after["vertices"].items():
+        at = _vec(_dict(after["points"].get(record.get("point"))).get("position"))
+        if vertex not in before["vertices"] and at is not None:
+            heights.append(way * sum((p - o) * n for p, o, n in zip(at, origin, normal, strict=True)))
+    if heights and max(heights) <= _LEVEL and min(heights) < -_LEVEL:
+        definition["direction"] = {"kind": "profile_normal" if turned else "reversed_profile_normal"}
+
+
 def _extrude(
     v: dict, values: _Values, entities: dict, loops: dict, before: dict, normals: dict[str, tuple]
 ) -> dict:
@@ -1251,6 +1278,14 @@ def _added_surfaces(before: dict, after: dict) -> dict:
         "surfaces": [_surface_of(after, f) for f in added.values()],
         "bodies": [_body_of_face(after, f) for f in added.values()],
     }
+
+
+def _faces_of(state: dict) -> dict[str, set[str]]:
+    """The ids of each body's faces."""
+    faces: dict[str, set[str]] = {}
+    for face in state["faces"]:
+        faces.setdefault(_body_of_face(state, face), set()).add(face)
+    return faces
 
 
 def _held_surfaces(state: dict) -> dict:
@@ -2607,6 +2642,8 @@ def translate(doc: dict) -> dict:
                 # A base feature's lumps are bodies of their own here, each checked against the file's.
                 counts = _shell_counts(after)
                 record["output_shells"] = [counts.get(b) for b in record["outputs"]]
+                held, now = _faces_of(before), _faces_of(after)
+                record["outputs_changed"] = [held.get(b) != now.get(b) for b in record["outputs"]]
             if record["definition"].get("definition") == "form":
                 record["definition"]["frozen"] = _frozen(doc, record["outputs"], after, [])
             if record["definition"].get("definition") == "patch":
@@ -2618,6 +2655,7 @@ def translate(doc: dict) -> dict:
                 record["definition"]["output_shape"] = _body_shape(after, record["outputs"][0])
             if record["definition"].get("definition") == "extrude":
                 _end_by_state(record["definition"], before, after, planes)
+                _side_by_state(record["definition"], before, after, planes)
             if record["definition"].get("definition") == "pattern":
                 record["definition"]["added"] = _added_surfaces(before, after)
                 record["definition"]["held"] = _held_surfaces(before)

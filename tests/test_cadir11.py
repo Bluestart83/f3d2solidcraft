@@ -1906,3 +1906,33 @@ def test_a_line_that_only_meets_a_spline_is_an_edge_like_any_other():
     assert not _handled((5.0, 5.0), (2.0, 0.1))  # across it
     assert not _handled((5.0, 5.1), (2.0, 0.0))  # beside it
     assert not _handled((5.0, 5.0), (2.0, 0.0), "coincident")  # not held by its middle
+
+
+@pytest.mark.parametrize(
+    ("heights", "stated", "runs"),
+    [
+        ((0.0, -5.0), "profile_normal", "reversed_profile_normal"),
+        ((0.0, 5.0), "reversed_profile_normal", "profile_normal"),
+        ((0.0, 5.0), "profile_normal", "profile_normal"),
+        ((-5.0, 5.0), "profile_normal", "profile_normal"),  # on both sides: what is stated stands
+        ((0.0,), "profile_normal", "profile_normal"),
+    ],
+)
+def test_a_cut_through_everything_runs_to_the_side_the_state_shows(heights, stated, runs):
+    from f3d2solidcraft.reader.cadir11 import _side_by_state
+
+    def state(at):
+        return {
+            "vertices": {f"v{i}": {"point": f"p{i}"} for i in range(len(at))},
+            "points": {f"p{i}": {"position": {"x": 1.0, "y": 2.0, "z": 3.0 + z}} for i, z in enumerate(at)},
+        }
+
+    definition = {
+        "op": "cut",
+        "profile": {"value": {"sketch": "s"}},
+        "extent": {"kind": "one_sided", "side": {"termination": {"kind": "through_all"}}},
+        "start": {"kind": "profile_plane"},
+        "direction": {"kind": stated},
+    }
+    _side_by_state(definition, state(()), state(heights), {"s": ((0.0, 0.0, 3.0), (0.0, 0.0, 1.0))})
+    assert definition["direction"]["kind"] == runs

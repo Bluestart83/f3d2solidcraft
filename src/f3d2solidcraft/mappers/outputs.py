@@ -8,8 +8,13 @@ in the comments were measured on the corpus and belong to the question, not to e
 
 from __future__ import annotations
 
+import math
+
 from f3d2solidcraft.mappers import JOIN_TOUCHING, Context, Unsupported
 from f3d2solidcraft.model import Feature
+
+# How near two readings of one body are, relative and in its own units: the same solid measured twice.
+_SAME = 1e-9
 
 
 def no_target(ctx: Context, operation: str) -> Unsupported:
@@ -94,6 +99,9 @@ def whole_outputs(feature: Feature, ctx: Context, spare: tuple[str, ...]) -> lis
     in SolidCraft's kernel, which keeps it for each: read on a private design, two tubes end to end on
     one circle. The engine gives both counts of the edges, so what it counts twice is known, and each
     such edge may make two of its shells one of the file's.
+
+    And a body the file gives other faces after the feature must not be the one that stood here before
+    it: a cut that ran the wrong way takes nothing, and that is no error to the engine.
     """
     wanted = {
         ctx.body_names[body]: shells
@@ -121,7 +129,13 @@ def whole_outputs(feature: Feature, ctx: Context, spare: tuple[str, ...]) -> lis
             f"the file keeps {name!r} and {', '.join(pieces)} as one body: joined into one, which adds a "
             "combine to the timeline"
         )
+    other = {ctx.body_names.get(b) for b, new in zip(feature.outputs, feature.outputs_changed) if new}
     for row in ctx.engine.body_readings(list(wanted)):
+        stood, ctx.readings[row["name"]] = ctx.readings.get(row["name"]), row
+        if row["name"] in other and stood is not None and _unmoved(stood, row):
+            raise Unsupported(
+                f"the file changes the faces of {row['name']!r} here, and nothing of it changed"
+            )
         kernel, file = row.get("kernel") or {}, wanted[row["name"]]
         if (shells := kernel.get("shells")) is None:
             continue
@@ -132,3 +146,19 @@ def whole_outputs(feature: Feature, ctx: Context, spare: tuple[str, ...]) -> lis
                 f"{row['name']!r} has {shells}"
             )
     return said
+
+
+def _unmoved(before: dict, now: dict) -> bool:
+    """Whether two readings are of one body in one place."""
+
+    def numbers(row: dict) -> list[float]:
+        box = row.get("bbox") or {}
+        sizes = [row.get("volume_mm3") or 0.0, row.get("area_mm2") or 0.0]
+        return sizes + [*(row.get("center_of_mass") or ()), *(box.get("min") or ()), *(box.get("max") or ())]
+
+    if (before.get("faces"), before.get("edges")) != (now.get("faces"), now.get("edges")):
+        return False
+    was, are = numbers(before), numbers(now)
+    return len(was) == len(are) and all(
+        math.isclose(a, b, rel_tol=_SAME, abs_tol=_SAME) for a, b in zip(was, are)
+    )

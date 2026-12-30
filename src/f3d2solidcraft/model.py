@@ -862,6 +862,9 @@ class Feature:
     # How many shells the file's state after this feature holds each of `outputs` in (a lump has one,
     # and one more per closed cavity), in the same order; empty where the file gives no such state.
     output_shells: tuple[int | None, ...] = ()
+    # Whether each of `outputs` has other faces in that state than in the one before the feature: a cut
+    # that takes nothing leaves the very same ones. Empty where the file gives no such state.
+    outputs_changed: tuple[bool, ...] = ()
     # True when `sketch` was not read from the file but worked out by `cadir`, because cadmpeg left
     # this feature untyped and so named no sketch for it. The mapper reports `inferred` for it.
     sketch_derived: bool = False

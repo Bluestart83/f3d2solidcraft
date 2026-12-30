@@ -160,6 +160,34 @@ def test_a_body_with_a_piece_or_a_cavity_the_file_has_not_is_not_exact(
     assert [r.status for r in result.features] == [status]
 
 
+@pytest.mark.parametrize(
+    ("at", "changed", "status"),
+    [
+        ([30, 0, 0], True, "fallback"),  # beside the body: nothing cut, and Fusion cut something
+        ([30, 0, 0], False, "exact"),  # nor did Fusion's
+        ([5, 0, 0], True, "exact"),
+    ],
+)
+def test_a_cut_that_takes_nothing_where_fusion_s_does_is_not_exact(
+    tools, boxes, monkeypatch, at, changed, status
+):
+    def cut(feature, ctx):
+        params = {"length": 2, "width": 20, "height": 20, "corner": at}
+        out = ctx.engine.execute(
+            "solid.box", {**params, "operation": "cut", "targets": [ctx.body_names["a"]]}
+        )
+        name_outputs(feature, ctx, out, [])
+        return []
+
+    monkeypatch.setitem(MAPPERS, "__cut", cut)
+    first = _feature(0, "Boss", "__near", ("a",), (1,), outputs_changed=(True,))
+    second = _feature(1, "Cut", "__cut", ("a",), (1,), outputs_changed=(changed,))
+    with Engine(tools.solidcraft_cli) as eng:
+        eng.new_design()
+        result, _ctx = replay(_design(first, second), eng)
+    assert [r.status for r in result.features] == ["exact", status]
+
+
 def test_a_new_output_never_takes_the_name_of_the_body_beside_it():
     feature = _feature(1, "Extrude2", "Extrude", ("a", "c"))
     ctx = Context(None, _design(), {}, {}, {}, {"a": "Body1"}, {})

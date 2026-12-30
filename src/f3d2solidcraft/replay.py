@@ -386,7 +386,15 @@ def _maps(ctx: Context) -> list[dict]:
     `ctx.levels`: a level measured for a sketch that was rolled back is gone with it, and the next
     sketch on the same face would name a parameter the design has not.
     """
-    return [ctx.param_names, ctx.sketch_names, ctx.curve_ids, ctx.body_names, ctx.dimensions, ctx.levels]
+    return [
+        ctx.param_names,
+        ctx.sketch_names,
+        ctx.curve_ids,
+        ctx.body_names,
+        ctx.dimensions,
+        ctx.levels,
+        ctx.readings,
+    ]
 
 
 def _put_back(ctx: Context, saved: list[dict]) -> None:
