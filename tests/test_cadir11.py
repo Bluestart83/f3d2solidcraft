@@ -1859,3 +1859,50 @@ def test_a_rectangular_sketch_pattern_keeps_each_way_it_runs():
     assert (first["count"], first["amount"], first["count_parameter"]) == (2, 12.0, None)
     assert first["angle"] == pytest.approx(90.0) and first["line"] is None
     assert second["angle"] is None and second["line"] == eid("c2:0")
+
+
+def _handled(at, way, relation="midpoint") -> bool:
+    """Whether a line of a sketch with a parabola through (0, 0), (5, 5) and (10, 0) is construction."""
+    spline = {
+        "id": eid("s:0"),
+        "sketch": SKETCH,
+        "construction": False,
+        "definition": {
+            "kind": "free",
+            "value": {
+                "kind": "nurbs",
+                "value": {
+                    "degree": 2,
+                    "knots": [0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+                    "poles": {
+                        "kind": "rational",
+                        "points": [
+                            {"point": {"u": u, "v": v}, "weight": 1.0} for u, v in ((0, 0), (5, 10), (10, 0))
+                        ],
+                    },
+                },
+            },
+        },
+    }
+    point = {**spline, "id": eid("p1")}
+    point["definition"] = {"kind": "free", "value": {"kind": "point", "value": {"u": at[0], "v": at[1]}}}
+    handle = line("h:0", *(tuple(c + side * w for c, w in zip(at, way)) for side in (-1, 1)))
+    held = {"a": {"kind": "entity", "value": eid("p1")}, "b": {"kind": "entity", "value": eid("h:0")}}
+    if relation == "midpoint":
+        held = {"point": eid("p1"), "of": {"kind": "entity", "value": eid("h:0")}}
+    constraint = {"id": "c1", "sketch": SKETCH, "relation": {"kind": relation, "value": held}}
+    doc = document(extra_entities=[spline, point, handle], constraints=[constraint])
+    (sketch,) = parse_cadir(doc).sketches.values()
+    return {e.id: e.construction for e in sketch.entities}[eid("h:0")]
+
+
+def test_the_tangent_handle_of_a_spline_is_no_edge_of_a_region():
+    """Fusion draws it solid and no region ends on it: the spline's top and its end."""
+    assert _handled((5.0, 5.0), (2.0, 0.0))
+    assert _handled((0.0, 0.0), (-1.0, -2.0))
+
+
+def test_a_line_that_only_meets_a_spline_is_an_edge_like_any_other():
+    assert not _handled((5.0, 5.0), (2.0, 0.1))  # across it
+    assert not _handled((5.0, 5.1), (2.0, 0.0))  # beside it
+    assert not _handled((5.0, 5.0), (2.0, 0.0), "coincident")  # not held by its middle

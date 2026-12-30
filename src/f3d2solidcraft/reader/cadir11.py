@@ -34,6 +34,7 @@ from f3d2solidcraft.geometry import (
     UnsupportedGeometry,
     interior_point,
     nurbs_at,
+    nurbs_curve,
     polygon_area,
     segment_distance,
 )
@@ -59,6 +60,12 @@ _ARENAS = {
     "procedural_surface": "procedural_surfaces",
     "procedural_curve": "procedural_curves",
 }
+
+# How near a spline the middle of its tangent handle is, in mm, and how far from the spline's own way the
+# handle may run, as a sine. Fusion's solver leaves them a little apart: 1.05e-5 mm on the one read.
+_ON_SPLINE = 1e-4
+_ALONG_SPLINE = 1e-4
+_SPLINE_STEPS = 400
 
 # The Fusion timeline label of a feature, in its id: `f3d:model:feature#52:<stream><n>:<label><index>:<item>`,
 # where `<n>` is the byte length of the escaped label. CADIR 11 drops IR 10's `source_tag`, and the
@@ -325,6 +332,69 @@ def _entity(e: dict, values: _Values) -> dict:
         "geometry": geometry,
         "derived": form == "derived",
     }
+
+
+def _lay_handles_aside(entities: dict[str, dict], relations: list) -> None:
+    """Make construction of each line that is only a spline's tangent handle.
+
+    Fusion keeps the handle of a fit point as a line of the sketch, solid like any other, and leaves it
+    out of the regions; drawn as an edge it cuts the region it crosses. The file has no word for it, but
+    what it is shows: its midpoint is held on a point of a spline, and it runs along the spline there.
+    Read on the only two of the 35 private designs' sketches that have one, and on no other line of them.
+    """
+    splines: dict[str, list[tuple]] = {}
+    for e in entities.values():
+        if e["geometry"].get("kind") == "nurbs":
+            try:
+                splines.setdefault(e["sketch"], []).append(nurbs_curve(e["geometry"]))
+            except UnsupportedGeometry:
+                continue
+    for relation in relations:
+        kind, v = _tagged(relation)
+        line = entities.get(_entity_of(_dict(v).get("of"))) if kind == "midpoint" else None
+        point = entities.get(_dict(v).get("point")) if line is not None else None
+        if point is None or line["geometry"].get("kind") != "line" or line["derived"]:
+            continue
+        a, b, at = (_flat(p) for p in (*(line["geometry"].get(k) for k in ("start", "end")), _place(point)))
+        if None not in (a, b, at) and any(
+            _runs_along(s, at, (b[0] - a[0], b[1] - a[1])) for s in splines.get(line["sketch"], ())
+        ):
+            line["construction"] = True
+
+
+def _place(point: dict) -> object:
+    return point["geometry"].get("position")
+
+
+def _flat(point: object) -> tuple[float, float] | None:
+    p = _dict(point)
+    return (float(p["u"]), float(p["v"])) if p.get("u") is not None and p.get("v") is not None else None
+
+
+def _runs_along(spline: tuple, at: tuple[float, float], way: tuple[float, float]) -> bool:
+    """Whether a spline passes through a point (within `_ON_SPLINE`) and runs there as `way` does."""
+    degree, knots, poles, weights = spline
+    low, high = knots[degree], knots[-degree - 1]
+    step = (high - low) / _SPLINE_STEPS
+
+    def away(t: float) -> float:
+        return math.dist(nurbs_at(degree, knots, poles, weights, [t])[0], at)
+
+    try:
+        near = min((low + i * step for i in range(_SPLINE_STEPS + 1)), key=away)
+        a, b = max(low, near - step), min(high, near + step)
+        while b - a > step * 1e-7:
+            third = (b - a) / 3
+            a, b = (a, b - third) if away(a + third) < away(b - third) else (a + third, b)
+        t = (a + b) / 2
+        if away(t) > _ON_SPLINE:
+            return False
+        p, q = nurbs_at(degree, knots, poles, weights, [max(low, t - step / 1e3), min(high, t + step / 1e3)])
+    except UnsupportedGeometry:
+        return False
+    along = (q[0] - p[0], q[1] - p[1])
+    size = math.hypot(*along) * math.hypot(*way)
+    return size > 0.0 and abs(along[0] * way[1] - along[1] * way[0]) <= _ALONG_SPLINE * size
 
 
 def _operand(value: object) -> dict:
@@ -2453,6 +2523,7 @@ def translate(doc: dict) -> dict:
     entities = {
         e.get("id"): _entity(e, values) for e in _list(design.get("sketch_entities")) if isinstance(e, dict)
     }
+    _lay_handles_aside(entities, [_dict(c).get("relation") for c in _list(design.get("sketch_constraints"))])
     loops: dict[str, list[list[dict]]] = {}
     topologies: dict[str, dict] = {}
     states = _States(design, geometry)
