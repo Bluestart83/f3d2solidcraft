@@ -7,7 +7,7 @@ import pytest
 from f3d2solidcraft.engine import Engine
 from f3d2solidcraft.mappers import Context
 from f3d2solidcraft.mappers.edges import map_fillet
-from f3d2solidcraft.model import Design, EdgeOp, Feature
+from f3d2solidcraft.model import Design, EdgeOp, Feature, Parameter
 from f3d2solidcraft.reader.cadir import _edge_op
 
 
@@ -70,3 +70,27 @@ def test_edges_a_hair_apart_are_rounded_one_run_after_the_other(tools, tmp_path)
     volume, fillets, said = _filleted(tools, tmp_path, boxes, points, (1.0, 1.0, 0.5))
     assert fillets == 2 and "corner first" in " ".join(said)
     assert 1060 < volume < 1079.4
+
+
+def test_a_round_sized_by_its_chord_is_one_across_and_follows_its_parameter(tools, tmp_path):
+    """A square corner: the chord is the radius times the square root of two."""
+    op = _edge_op({"definition": "fillet", "groups": [_chord_group(["e2"], 2.0)]}, POINTS)
+    assert op.chord and op.value == 2.0
+    op = EdgeOp("fillet", 2.0, None, 1, ((20.0, 0.0, 10.0),), chord=True)
+    feature = Feature(9, "Fillet1", "Fillet", "fillet", False, ("b",), edge_op=op, parameters=("d5",))
+    design = Design("", [Parameter("d5", "2 mm", "ChordLen", "mm", 2.0)], {}, [feature], [])
+    with Engine(tools.solidcraft_cli, [tmp_path]) as eng:
+        eng.new_design()
+        eng.execute("parameters.add", {"name": "fusion_d5", "expression": "2 mm"})
+        eng.execute("solid.box", {"length": "40 mm", "width": "20 mm", "height": "10 mm"})
+        ctx = Context(eng, design, {"d5": "fusion_d5"}, {}, {}, {"b": eng.body_names()[0]}, {})
+        ctx.param_values["d5"] = (2.0, "mm")
+        map_fillet(feature, ctx)
+        rounded = [eng.measure()["bodies"][0]["volume_mm3"]]
+        eng.execute("parameters.change", {"changes": {"fusion_d5": "3 mm"}})
+        rounded.append(eng.measure()["bodies"][0]["volume_mm3"])
+    assert rounded == [pytest.approx(8000 - (1 - math.pi / 4) * c**2 / 2 * 40) for c in (2.0, 3.0)]
+
+
+def _chord_group(edges, chord) -> dict:
+    return {**_group(edges), "radius": {"kind": "chord", "radius": chord}}

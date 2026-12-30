@@ -643,7 +643,7 @@ class EdgeOp:
     """A Fillet or Chamfer: what to apply, how big, and how many edges Fusion used."""
 
     kind: str  # fillet | chamfer
-    value: float  # radius (fillet) or distance (chamfer), millimetres
+    value: float  # radius or chord (fillet) or distance (chamfer), millimetres
     # two_distances chamfer: the second value is an ANGLE in radians, never a distance
     angle_rad: float | None = None
     edge_count: int | None = None  # historical groups say how many edges; native ones do not
@@ -666,6 +666,8 @@ class EdgeOp:
     # A fillet of several radii at once: each edge's own, and the parameter that drives it, in the
     # order of `edge_points`. Empty for one radius, which is `value`.
     edge_radii: tuple[tuple[float, str | None], ...] = ()
+    # A fillet whose `value` is its chord, the width across the round, and not its radius.
+    chord: bool = False
 
 
 @dataclass(frozen=True)

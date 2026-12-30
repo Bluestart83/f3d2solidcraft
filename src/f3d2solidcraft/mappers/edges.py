@@ -102,8 +102,9 @@ def _apply(ctx: Context, feature: Feature, body: str, points: list, flip: bool |
         )
         return
     if op.kind == "fillet":
-        radius = follows(ctx, feature, "Radius", op.value, "mm") or f"{op.value} mm"
-        ctx.engine.execute("solid.fillet", {**params, "radius": radius})
+        role, how = ("ChordLen", {"type": "chord"}) if op.chord else ("Radius", {})
+        size = follows(ctx, feature, role, op.value, "mm") or f"{op.value} mm"
+        ctx.engine.execute("solid.fillet", {**params, "radius": size, **how})
         return
     if op.angle_rad is not None:
         # angle_rad is an angle in radians, not a second distance: not mapped in M1.

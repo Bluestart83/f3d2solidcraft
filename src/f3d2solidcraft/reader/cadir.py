@@ -439,11 +439,11 @@ def _edge_op(
         # cadmpeg 0.6.3 puts the fillet radius on the group itself; read a nested spec too, in case
         # another version moves it there (chamfer always uses the spec).
         radius = _dict(group.get("radius")) or _dict(spec.get("radius"))
-        if radius.get("kind") != "constant":
+        if radius.get("kind") not in ("constant", "chord"):
             return None
-        value = _number(radius.get("radius"))
+        value, chord = _number(radius.get("radius")), radius["kind"] == "chord"
         return (
-            EdgeOp("fillet", value, None, count, edge_points, edge_bodies=edge_bodies)
+            EdgeOp("fillet", value, None, count, edge_points, edge_bodies=edge_bodies, chord=chord)
             if value is not None
             else None
         )

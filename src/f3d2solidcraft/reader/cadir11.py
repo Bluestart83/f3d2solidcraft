@@ -1038,11 +1038,11 @@ def _fillet(fid: str, v: dict, values: _Values, topologies: dict, before: dict) 
     for s in _list(v.get("sets")):
         s = _dict(s)
         size, sizev = _tagged(_dict(s.get("section")).get("size"))
-        radius = values.number(sizev) if size == "radius" else None
+        # A round is sized by its radius or by its chord, the width across it.
+        stated = values.number(sizev) if size in ("radius", "chord") else None
+        kind = "constant" if size == "radius" else size
         group = {"edges": _edges(fid, s.get("edges"), topologies, before)}
-        group["radius"] = (
-            {"kind": "constant", "radius": radius} if radius is not None else {"kind": size or "unknown"}
-        )
+        group["radius"] = {"kind": kind or "unknown", **({} if stated is None else {"radius": stated})}
         group["parameter"] = values.parameter(sizev)[0]
         groups.append(group)
     return {"definition": "fillet", "groups": groups}

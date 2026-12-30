@@ -37,6 +37,7 @@
   says it has no volume to measure. It was refused for want of one.
 - The copies of a pattern may stand as far from the file's as their seed already does (a sketch solved to
   Fusion's own dimensions, a hair from where Fusion left it), and no further.
+- A fillet sized by its chord is built as one, and follows its parameter.
 
 ## 0.4.2
 

@@ -540,7 +540,8 @@ def edge_seed(n: int, point):
     }
 
 
-def test_fillet_edges_come_with_the_points_the_file_gives_for_them():
+@pytest.mark.parametrize(("size", "chord"), [("radius", False), ("chord", True)])
+def test_fillet_edges_come_with_the_points_the_file_gives_for_them(size, chord):
     picks = {
         "kind": "rule",
         "value": {
@@ -554,7 +555,7 @@ def test_fillet_edges_come_with_the_points_the_file_gives_for_them():
             {
                 "kind": "edges",
                 "edges": {"at": {"kind": "input"}, "picks": picks},
-                "section": {"size": {"kind": "radius", "value": param(7)}},
+                "section": {"size": {"kind": size, "value": param(7)}},
             }
         ]
     }
@@ -569,6 +570,7 @@ def test_fillet_edges_come_with_the_points_the_file_gives_for_them():
         2,
         ((1.0, 2.0, 3.0), (4.0, 5.0, 6.0)),
     )
+    assert op.chord is chord
 
 
 def test_an_edge_the_file_could_not_resolve_keeps_the_count_and_drops_the_points():

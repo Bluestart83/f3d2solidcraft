@@ -54,6 +54,7 @@ _LABELS = {
     "TaperAngle": ("Taper", "Taper angle", "Angle"),
     "Side2TaperAngle": ("Taper 2", "Taper angle 2"),
     "Radius": ("Radius",),
+    "ChordLen": ("Radius",),
     "Distance": ("Distance",),
     "innerThickness": ("Thickness",),
     "outerThickness": ("Thickness",),
