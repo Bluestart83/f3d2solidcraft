@@ -288,9 +288,7 @@ def replay(
                 built = (f.item, set(timeline)) if f.item is not None else None
                 break
             roll_back(engine, start, timeline)
-            for live, copy in zip(_maps(ctx), saved):
-                live.clear()
-                live.update(copy)
+            _put_back(ctx, saved)
             while refused and others and not choices.next_way(ctx, others[-1][0]):
                 choices.take(ctx, *others.pop())
             if refused and others:
@@ -360,10 +358,12 @@ def _unnamed_sketches(ctx: Context) -> list[SketchReport]:
         warnings += activate_holder([sketch_id], f"sketch {handle}", ctx)
         start = ctx.engine.undo_depth()
         timeline = ctx.engine.timeline_ids()
+        saved = [dict(m) for m in _maps(ctx)]
         try:
             built = build_sketch(sketch, None, ctx)
         except (Unsupported, CommandRefused) as exc:
             roll_back(ctx.engine, start, timeline)
+            _put_back(ctx, saved)
             detail = f"not built: {exc}" if isinstance(exc, Unsupported) else f"refused by SolidCraft: {exc}"
             reports.append(SketchReport(handle, "failed", detail))
             continue
@@ -382,6 +382,14 @@ def _maps(ctx: Context) -> list[dict]:
     """The maps a mapper may fill; replay snapshots and restores them on rollback.
 
     `ctx.dimensions` among them: a sketch rolled back is not in the saved design, so its dimensions
-    must not be reported as arrived (`dimension_report` counts them as `sketch not built`).
+    must not be reported as arrived (`dimension_report` counts them as `sketch not built`). And
+    `ctx.levels`: a level measured for a sketch that was rolled back is gone with it, and the next
+    sketch on the same face would name a parameter the design has not.
     """
-    return [ctx.param_names, ctx.sketch_names, ctx.curve_ids, ctx.body_names, ctx.dimensions]
+    return [ctx.param_names, ctx.sketch_names, ctx.curve_ids, ctx.body_names, ctx.dimensions, ctx.levels]
+
+
+def _put_back(ctx: Context, saved: list[dict]) -> None:
+    for live, copy in zip(_maps(ctx), saved):
+        live.clear()
+        live.update(copy)

@@ -5,7 +5,7 @@ import pytest
 from f3d2solidcraft.engine import Engine
 from f3d2solidcraft.fallback import original_step
 from f3d2solidcraft.mappers import MAPPERS, Context, Unsupported
-from f3d2solidcraft.model import Design, Feature
+from f3d2solidcraft.model import Design, Feature, Frame, Sketch, SketchEntity, StandsOn
 from f3d2solidcraft.oracle import Oracle
 from f3d2solidcraft.replay import _suspect, replay
 
@@ -172,3 +172,46 @@ def test_a_feature_the_file_shows_changing_no_body_puts_none_in_doubt():
     idle = Feature(0, "Mesh1", "Mesh", "native", False, (), outputs_known=True)
     assert _suspect(idle, ctx) == ()
     assert _suspect(dataclasses.replace(idle, outputs_known=False), ctx) == ("b1",)
+
+
+def test_a_level_measured_for_a_sketch_rolled_back_is_measured_again(tools):
+    """Two sketches on one face follow one level; when the first fails, the level goes with it."""
+
+    def block(feature, ctx):
+        ctx.body_names["b"] = ctx.engine.execute("solid.box", {"length": 10, "width": 10, "height": 5})[
+            "created_bodies"
+        ][0]
+        return []
+
+    def fails(feature, ctx):
+        MAPPERS["Sketch"](feature, ctx)
+        raise Unsupported("after finish")
+
+    frame = Frame(origin=(0.0, 0.0, 5.0), normal=(0.0, 0.0, 1.0), u_axis=(1.0, 0.0, 0.0))
+    line = {"start": {"u": 1.0, "v": 1.0}, "end": {"u": 4.0, "v": 1.0}}
+    sketches = {
+        s: Sketch(
+            id=s,
+            frame=frame,
+            entities=(SketchEntity(f"{s}-line", "line", False, line),),
+            profiles=(),
+            constraints=(),
+            stands_on=StandsOn(frame.origin, frame.normal, body="b"),
+        )
+        for s in ("one", "two")
+    }
+    rows = [("Block", "__test_block", None), ("S1", "__test_fails", "one"), ("S2", "Sketch", "two")]
+    features = [
+        Feature(i, name, tag, "sketch", False, (), sketch=sketch)
+        for i, (name, tag, sketch) in enumerate(rows)
+    ]
+    MAPPERS["__test_block"], MAPPERS["__test_fails"] = block, fails
+    try:
+        with Engine(tools.solidcraft_cli) as eng:
+            eng.new_design()
+            result, ctx = replay(Design("", [], sketches, features, []), eng)
+    finally:
+        del MAPPERS["__test_block"], MAPPERS["__test_fails"]
+    assert [r.status for r in result.features] == ["exact", "fallback", "exact"]
+    assert "the body it stands on" in " ".join(result.features[2].warnings)
+    assert len(ctx.levels) == 1
