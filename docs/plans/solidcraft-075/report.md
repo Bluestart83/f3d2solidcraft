@@ -394,7 +394,8 @@ sweep of a turned square gives the calculated volume.
 
 - The recorder reads each change from an import of its own. 17 parameters of 5 designs read otherwise than before.
   Three that Fusion was said to mark as faulty are healthy, so they now count, and they are wrong here: two in a sketch
-  Fusion leaves partly free, one a tapered base whose later sketches report conflicting constraints. Not explained
+  Fusion leaves partly free, one a tapered base whose later sketches report conflicting constraints. Not explained then;
+  explained in lot 9, which corrects this line
   further, not fixed.
 - One link to a whole face is kept when the engine cuts its outline into other curves, and when the outline is long
   (past some number of curves the engine names them in the link alone, not in `created`).
@@ -420,3 +421,56 @@ more than lot 7 in each.
 
 28 verified before, 28 now, the same ones. Every count (native, imported, exact, failed, missing or extra bodies) is
 the same for each of the 35. Slowest 156 s as before; peak memory 2.4 GB for 3.9.
+
+## Lot 9: the 3 parameters the new references brought up
+
+Measured on 2026-12-30, on the Mac, SolidCraft 0.77.0, cadmpeg main, source of `8277dc4`. Each change was traced
+feature by feature on both sides.
+
+| Parameter | Root cause | Whose | Now |
+|---|---|---|---|
+| sketch dimension that widens a revolve | a loft's section circle is tangent to a circle projected from the revolve, and lies right on it. The projected one was left fixed, so the loft did not follow | ours, **fixed** | the loft moves by 1331.9 mm3 for 1331.0 in Fusion (0 before). The total still differs, by one later join of Fusion's (below) |
+| distance between two circles of the same sketch | none on our side: sketch, revolve and loft agree. Put back to its value, Fusion does not return to its own body: 205740.3 mm3 for 205744.1 stored, 205745.7 after a plain recompute | Fusion | differs: -99.9 here; in Fusion -105.3 in one run, -103.6 in another, -98.8 counted from where it comes back to |
+| taper of a base slab | slab and wall have coplanar sides, so one face. The taper cuts it in two, and a sketch projecting it keeps the first feature's piece only, without a warning. Two extrudes of that face then take a strip | SolidCraft, neutral case kept | differs |
+
+**The join.** It adds a ring 0.2 mm high of 1041.265 mm2, so 208.253 mm3, which is what we get each time. For that ring,
+which none of these parameters changes, Fusion adds 211.7 as stored, 208.6 after one change and 328.0 after the other, and
+the centre of a symmetric body then moves 0.02 mm to a side. Up to that join both sides agree
+to 0.04 % of the first change and 0.26 % of the second (0.3 mm3, in the shell).
+Why Fusion does so is not established: its STEP export of the body is not a closed solid, so it cannot be weighed.
+
+**The taper.** On the neutral document Fusion keeps both pieces, SolidCraft one. In the design, Fusion's extrudes take about
+the tall piece alone. That choice of Fusion's was not reproduced on a neutral shape. So a projection that kept both pieces
+would come closer here, and not be proven equal. The conflicts two sketches report are the same split, on an edge; Fusion
+flags those two sketches as well, and the features that use them agree on both sides.
+
+**What was fixed**
+
+- A projected curve is looked for among the projected ones only. With a circle drawn right over it, two candidates were
+  found, and the source Fusion states was dropped.
+- A circle whose source Fusion states may differ from the rebuilt edge in radius by `STATED_TOLERANCE` (1e-3 mm, not
+  changed), what a rebuilt edge may already lie from the point Fusion gives. It was held to `SOURCE_TOLERANCE` (1e-7 mm, not
+  changed either), measured for ends the engine joins lines to: a circle has none. Here it was 2e-7 mm off. The centre
+  keeps 1e-7, and so does every curve with no stated source.
+
+**Corrects lot 8**: the first two are not due to a sketch Fusion leaves free. That sketch agrees on both sides to 0.004 mm,
+but for two free construction points.
+
+**Expected values changed in existing tests**: none, two tests added.
+
+**Result on the 18 designs**
+
+390 of 557 right, as in lot 8, and none lost: the same parameters are right in both. No verdict changed. Two volumes came
+closer, both in the design of the loft: +1119 for +1233 (it was +1045), and -2036 for -2041 (it was -1916).
+
+**Gates, at `8277dc4`**
+
+- ruff: clean
+- plain suite: 679 passed, 153 skipped
+- with the corpus: 827 passed, 5 skipped
+
+**Bench of the owner's exports (35 files), against lot 8's**
+
+28 of 35 verified, every count of every design equal, slowest 158.9 s, peak 2.35 GB. The command exits with 1 for one flag:
+one design's peak memory went from 634 to 1080 MB. Run four times more on the same code, it peaked at 636, 837, 661 and
+682 MB: it varies by itself, and what the design gives is unchanged.
