@@ -158,7 +158,9 @@ def test_the_report_counts_the_dimensions_applied_and_the_ones_skipped_with_why(
     dims = report["dimensions"]
     assert dims["fusion"] == dims["applied"] + dims["reference"] + dims["ambiguous"] + dims["skipped"]
     # An offset is one dimension of the file's and one per curve of its chain here.
-    assert 0 < dims["applied"] <= sum(len(_driving(s)) for s in sketches.values())
+    placed = [drawn for row in dims["sketches"] for drawn in row["placed"].values()]
+    assert dims["applied"] == len(placed)
+    assert sum(map(len, placed)) == sum(len(_driving(s)) for s in sketches.values())
     assert sum(dims["reasons"].values()) == dims["skipped"]
     assert not any("offset" in reason for reason in dims["reasons"]), dims["reasons"]
     rows = {row["sketch"]: row for row in dims["sketches"]}
