@@ -38,6 +38,8 @@
 - The copies of a pattern may stand as far from the file's as their seed already does (a sketch solved to
   Fusion's own dimensions, a hair from where Fusion left it), and no further.
 - A fillet sized by its chord is built as one, and follows its parameter.
+- A pipe thread in a hole, whose standard gives one tolerance with no letter, is cut in it whatever class the
+  file writes.
 - A copy of a sketch's pattern that is a construction curve in the file is one here, whatever its seed is.
 - A symmetric extrude measured over its whole length is built, each side half of its parameter, and a sketch on
   its cap follows that half too.

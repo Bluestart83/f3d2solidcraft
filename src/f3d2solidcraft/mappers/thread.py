@@ -12,6 +12,10 @@ from f3d2solidcraft.model import Feature, Thread
 
 #: The words the engine's refusal starts its reason with when its catalogue names no such size.
 UNKNOWN_SIZE = "unknown thread"
+#: What its refusal of a class says of a side whose standard has one tolerance and no letter for it, in
+#: 0.77.0's words and in those that name the class, and the class that side then takes.
+ONE_TOLERANCE = ("takes no tolerance class", "takes class internal", "takes class external")
+UNLETTERED = {"in a hole": "internal", "on a shaft": "external"}
 #: Millimetres in an inch, to read a size's threads per inch against the file's pitch.
 INCH_MM = 25.4
 #: The flank angles the engine cuts a custom symmetric V thread at (ISO 68-1's construction).
@@ -29,6 +33,33 @@ def _without_tpi(size: str, pitch_mm: float | None) -> str | None:
     if not dash or not head or not tail.isdigit() or not pitch_mm:
         return None
     return head.strip() if abs(INCH_MM / pitch_mm - int(tail)) <= 1e-6 * int(tail) else None
+
+
+def _unlettered(refusal: str) -> str | None:
+    """The class of a side whose standard gives it one tolerance with no letter, or None.
+
+    ISO 228-1 gives a pipe thread's hole one tolerance, where Fusion writes a class letter all the same.
+    """
+    if not any(words in refusal for words in ONE_TOLERANCE):
+        return None
+    return next((name for side, name in UNLETTERED.items() if side in refusal), None)
+
+
+def _cut(ctx: Context, params: dict) -> tuple[dict, list[str]]:
+    """Cut a thread, with its side's only class where the engine takes no letter for it."""
+    try:
+        return ctx.engine.execute("solid.thread", params), []
+    except CommandRefused as exc:
+        only = _unlettered(exc.message) if "class" in params else None
+        if only is None:
+            raise
+        try:
+            out = ctx.engine.execute("solid.thread", {**params, "class": only})
+        except CommandRefused as again:
+            # A taper thread takes no class at all: what was refused is the file's own.
+            raise (exc if _unlettered(again.message) else again) from None
+        said = f"the standard gives this side one tolerance and no letter: {params['class']!r} is cut as {only!r}"
+        return out, [said]
 
 
 def _custom(thread: Thread) -> str | None:
@@ -88,7 +119,8 @@ def map_thread(feature: Feature, ctx: Context) -> list[str]:
     out, warnings = None, []
     for size, said in tries:
         try:
-            out, warnings = ctx.engine.execute("solid.thread", {**common, **size}), list(said)
+            out, classed = _cut(ctx, {**common, **size})
+            warnings = [*said, *classed]
             break
         except CommandRefused as exc:
             # Only a size the catalogue does not name moves on; the last one's refusal is the report.

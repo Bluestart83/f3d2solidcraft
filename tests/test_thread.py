@@ -1,13 +1,14 @@
 """Thread: the face it is cut on and the thread the file's standard names, as written."""
 
 import math
+from types import SimpleNamespace
 
 import pytest
 from test_cadir11 import EXTRUDE_F, _face_geometry, document, extrude, feature, fid, literal, picked
 
-from f3d2solidcraft.engine import CommandRefused
+from f3d2solidcraft.engine import CommandRefused, Engine
 from f3d2solidcraft.mappers import Context, Unsupported
-from f3d2solidcraft.mappers.thread import map_thread
+from f3d2solidcraft.mappers.thread import _cut, _unlettered, map_thread
 from f3d2solidcraft.model import Design, Feature, Thread
 from f3d2solidcraft.reader.cadir import parse_cadir
 
@@ -201,6 +202,38 @@ def test_a_refusal_for_another_reason_is_not_retried():
     with pytest.raises(CommandRefused, match="too thin"):
         _run(engine, size="G 1-11", **FORM)
     assert len(engine.calls) == 1
+
+
+@pytest.mark.parametrize(
+    ("size", "radius", "thread_class", "cut"),
+    [("G 1", 15.2, "A", "internal"), ("Rc 1", 15.2, "A", None), ("M8", 3.5, "9Z", None)],
+)
+def test_a_hole_with_one_unlettered_tolerance_is_cut_in_it(tools, tmp_path, size, radius, thread_class, cut):
+    """Fusion writes a class for a G hole too; its standard has one tolerance there, without a letter."""
+    with Engine(tools.solidcraft_cli, [tmp_path]) as eng:
+        eng.new_design()
+        eng.execute("solid.box", {"length": 60, "width": 60, "height": 20, "corner": [-30, -30, 0]})
+        eng.execute(
+            "solid.cylinder", {"base": [0, 0, -1], "radius": radius, "height": 22, "operation": "cut"}
+        )
+        ctx = SimpleNamespace(engine=eng)
+        params = {"face": [radius, 0, 7], "designation": size, "modeled": True}
+        if cut is None:
+            with pytest.raises(CommandRefused, match=size):
+                _cut(ctx, {**params, "class": thread_class})
+            return
+        _, said = _cut(ctx, {**params, "class": thread_class})
+        made = eng.measure()["bodies"][0]["volume_mm3"]
+        eng.undo()
+        eng.execute("solid.thread", {**params, "class": cut})
+        assert made == pytest.approx(eng.measure()["bodies"][0]["volume_mm3"])
+    assert repr(thread_class) in said[0] and repr(cut) in said[0]
+
+
+def test_a_class_of_a_side_that_has_one_tolerance_is_told_from_both_wordings():
+    assert _unlettered("`G 1` in a hole takes no tolerance class") == "internal"
+    assert _unlettered("`G 1` in a hole takes class internal, not A: its standard gives one") == "internal"
+    assert _unlettered("`M8` in a hole takes class 6G or 6H, not 9Z") is None
 
 
 def test_a_thread_reads_its_form_in_numbers_for_a_size_the_catalogue_may_not_name():
