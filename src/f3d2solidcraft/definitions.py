@@ -19,7 +19,7 @@ from collections.abc import Iterator
 from itertools import pairwise
 from pathlib import Path
 
-from f3d2solidcraft.geometry import _cross
+from f3d2solidcraft.geometry import _cross, ellipse_at, ellipse_range
 from f3d2solidcraft.model import (
     Design,
     Extrude,
@@ -35,6 +35,7 @@ from f3d2solidcraft.model import (
     SketchEntity,
     StandsOn,
     Stop,
+    Turn,
 )
 
 FORMAT = "f3d2solidcraft.fusion-definitions"
@@ -373,7 +374,8 @@ class _Overlay:
             plane = self.planes.get(on.get("index")) or {}
             edge = plane.get("linear") or {}
             if edge.get("type") == "BRepEdge" and edge.get("origin") and not edge.get("in_root"):
-                return [], StandsOn(tuple(edge["origin"]), tuple(normal), whole=False)
+                ground = StandsOn(tuple(edge["origin"]), tuple(normal), whole=False, turn=_turn(plane))
+                return [], ground
             if not plane.get("base"):
                 return [], None
             amount = plane.get("offset") or {}
@@ -647,6 +649,11 @@ _DIMENSIONS = {
     "SketchOffsetDimension": ("line", "entityTwo"),
     "SketchAngularDimension": ("lineOne", "lineTwo"),
 }
+# Its dimensions of an ellipse, which measure the whole axis though they are called radii.
+_ELLIPSE_AXES = {
+    "SketchEllipseMajorRadiusDimension": "major_axis",
+    "SketchEllipseMinorRadiusDimension": "minor_axis",
+}
 _ORIGIN = "origin"
 
 
@@ -682,6 +689,9 @@ def _dimension(sketch: Sketch, theirs: dict) -> dict | None:
         entity = _found(sketch, theirs.get("entity"))
         size = "diameter" if kind == "SketchDiameterDimension" else "radius"
         return {"kind": size, "entity": entity} if entity not in (None, _ORIGIN) else None
+    if kind in _ELLIPSE_AXES:
+        entity = _found(sketch, theirs["ellipse"]) if theirs.get("ellipse") else _only_ellipse(sketch)
+        return {"kind": _ELLIPSE_AXES[kind], "entity": entity} if entity not in (None, _ORIGIN) else None
     if kind not in _DIMENSIONS:
         return None
     first, second = (_found(sketch, theirs.get(k)) for k in _DIMENSIONS[kind])
@@ -695,6 +705,12 @@ def _dimension(sketch: Sketch, theirs: dict) -> dict | None:
     if _ORIGIN in (first, second):
         return {"kind": "distance_loci", "first": _locus(first), "second": _locus(second)}
     return {"kind": "distance", "entities": [first, second]}
+
+
+def _only_ellipse(sketch: Sketch) -> str | None:
+    """The one ellipse of a sketch: Fusion can fail to say which a dimension is on, on a file it converted."""
+    ellipses = [e.id for e in sketch.entities if e.kind == "ellipse"]
+    return ellipses[0] if len(ellipses) == 1 else None
 
 
 def _locus(entity: str) -> dict:
@@ -748,6 +764,11 @@ def _alike(entity: SketchEntity, shape: dict) -> bool:
         return entity.kind == "line" and any(
             at(g["start"], a) and at(g["end"], b) for a, b in (ends, ends[::-1])
         )
+    if kind == "SketchEllipticalArc":
+        if entity.kind != "ellipse" or not at(g["center"], shape.get("centre")) or ellipse_range(g)[2]:
+            return False
+        drawn = [{"u": u, "v": v} for u, v in (ellipse_at(g, t) for t in ellipse_range(g)[:2])]
+        return any(at(drawn[0], a) and at(drawn[1], b) for a, b in (ends, ends[::-1]))
     if kind not in ("SketchCircle", "SketchArc") or entity.kind != kind.removeprefix("Sketch").lower():
         return False
     if not at(g["center"], shape.get("centre")):
@@ -769,6 +790,15 @@ def _alike(entity: SketchEntity, shape: dict) -> bool:
 
 def _dot(a, b) -> float:
     return sum(x * y for x, y in zip(a, b))
+
+
+def _turn(plane: dict) -> Turn | None:
+    """The angle a plane at an angle has about its edge, where a parameter gives it."""
+    angle, along = plane.get("angle") or {}, (plane.get("linear") or {}).get("direction")
+    length = math.dist(along, (0.0, 0.0, 0.0)) if along else 0.0
+    if not length or not angle.get("parameter") or angle.get("value") is None:
+        return None
+    return Turn(tuple(c / length for c in along), angle["parameter"], angle["value"])
 
 
 def _place(entity: dict) -> tuple | None:

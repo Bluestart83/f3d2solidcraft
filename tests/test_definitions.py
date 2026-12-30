@@ -16,6 +16,7 @@ from f3d2solidcraft.geometry import polygon_area, polygon_centroid
 from f3d2solidcraft.mappers import Context, Unsupported
 from f3d2solidcraft.mappers.extrude import map_extrude, picking
 from f3d2solidcraft.mappers.loft import map_loft
+from f3d2solidcraft.mappers.params import add_parameters
 from f3d2solidcraft.mappers.picks import _same_place
 from f3d2solidcraft.mappers.revolve import map_revolve
 from f3d2solidcraft.mappers.sketch import _draw_text, _text_box, build_sketch
@@ -37,6 +38,7 @@ from f3d2solidcraft.model import (
     SketchEntity,
     StandsOn,
     Stop,
+    Turn,
 )
 
 FRAME = Frame((0.0, 0.0, 0.0), (0.0, 0.0, 1.0), (1.0, 0.0, 0.0))
@@ -361,9 +363,12 @@ def test_a_text_stays_live_where_and_as_tall_as_fusion_draws_it(tools, tmp_path)
     assert taken == {"type": "text_regions", "links": [link["id"]]}
 
 
-@pytest.mark.parametrize(("words", "angle"), [("+  -", 0.0), ("SH", 0.0), ("SH", 30.0), ("- -", -20.0)])
-def test_an_older_text_is_as_tall_as_its_letters_not_as_the_box_fusion_gives_it(tools, words, angle):
-    """Fusion's box of one starts at the baseline and turns with it: neither is the letters' own."""
+@pytest.mark.parametrize(
+    ("words", "angle"), [("+  -", 0.0), ("SH", 0.0), ("SH", 30.0), ("- -", -20.0), ("-", 0.0)]
+)
+def test_a_text_is_as_tall_as_its_letters_not_as_the_box_fusion_gives_it(tools, words, angle):
+    """Fusion's box turns with the text and reaches the baseline where it has a space: measured on five
+    texts, level and turned."""
     turn = math.radians(angle)
     with Engine(tools.solidcraft_cli) as eng:
         eng.new_design()
@@ -374,7 +379,7 @@ def test_an_older_text_is_as_tall_as_its_letters_not_as_the_box_fusion_gives_it(
         corners = [
             (x * math.cos(turn) - y * math.sin(turn), x * math.sin(turn) + y * math.cos(turn))
             for x in (x0, x1)
-            for y in (min(y0, 0.0), y1)
+            for y in (min(y0, 0.0) if " " in words else y0, y1)
         ]
         us, vs = zip(*corners)
         box = (min(us) + 3, min(vs) + 4, max(us) + 3, max(vs) + 4)
@@ -545,6 +550,16 @@ def test_a_sketch_on_a_region_of_another_follows_that_sketch():
             (),
             StandsOn((4.0, 4.0, 7.0), (0.0, 0.0, 1.0), whole=False),
         ),
+        # The same with its angle: the parameter it turns by, and which way the edge runs.
+        (
+            {
+                "index": 9,
+                "linear": {"type": "BRepEdge", "origin": [4.0, 4.0, 7.0], "direction": [0.0, 2.0, 0.0]},
+                "angle": {"parameter": "d2", "value": 0.0, "expression": "0 deg"},
+            },
+            (),
+            StandsOn((4.0, 4.0, 7.0), (0.0, 0.0, 1.0), False, turn=Turn((0.0, 1.0, 0.0), "d2", 0.0)),
+        ),
     ],
 )
 def test_a_plane_ends_on_the_body_it_stands_on(plane, lifted, ground):
@@ -560,6 +575,40 @@ def test_an_offset_of_nothing_still_names_its_parameter_and_its_way():
     design.sketches["d"] = _sketch("d", *_square("d", 2, 2, 3), z=5.0)
     data["sketches"][1]["origin"] = [0.0, 0.0, 5.0]
     assert definitions.overlay(design, data).sketches["d"].lifted_by == (("-d2", 0.0), ("d1", 5.0))
+
+
+@pytest.mark.parametrize("now", [0.0, 20.0])
+@pytest.mark.parametrize("about", [(0.0, 1.0, 0.0), (0.0, -1.0, 0.0)])
+def test_a_sketch_on_a_plane_at_an_angle_turns_with_it_and_moves_with_its_edge(tools, now, about):
+    """Right-handed about the way the edge runs, whichever way the engine takes it."""
+
+    def at(degrees, height):
+        t = math.radians(degrees) * about[1]
+        # 8 mm along the plane from the edge at x = 30, and 3 mm along the edge.
+        return (30 - 8 * math.cos(t), 3.0, height + 8 * math.sin(t)), (math.cos(t), 0.0, -math.sin(t))
+
+    origin, x = at(now, 10.0)
+    frame = Frame(origin, (-x[2], 0.0, x[0]), x)
+    ground = StandsOn((30.0, 0.0, 10.0), frame.normal, False, turn=Turn(about, "d1", now))
+    sketch = dataclasses.replace(_sketch("d", *_square("d", 2, 2, 3)), frame=frame, stands_on=ground)
+    design = _design(sketches=[sketch])
+    design.parameters.append(Parameter("d1", f"{now} deg", "RotateAngle", "deg", now))
+    with Engine(tools.solidcraft_cli) as eng:
+        eng.new_design()
+        eng.execute("parameters.add", {"name": "h", "expression": "10 mm"})
+        eng.execute("solid.box", {"length": 30, "width": 20, "height": "h", "corner": [0, 0, 0]})
+        # The file states the edge by its end, which a fillet made since has taken away.
+        eng.execute("solid.fillet", {"edges": [[30, 0, 5]], "radius": 2})
+        ctx = Context(eng, design, {}, {}, {}, {"b": eng.body_names()[0]}, {})
+        add_parameters(ctx)
+        build_sketch(sketch, "S", ctx)
+        for name, value, place in (
+            ("h", "12 mm", at(now, 12.0)),
+            (ctx.param_names["d1"], "35 deg", at(35.0, 12.0)),
+        ):
+            eng.execute("parameters.change", {"name": name, "expression": value})
+            there = eng.query("sketch.inspect", {"sketch": "S"})["world_plane"]
+            assert there["origin"] == pytest.approx(place[0]) and there["x_dir"] == pytest.approx(place[1])
 
 
 @pytest.mark.parametrize("whole", [True, False])
@@ -1045,3 +1094,24 @@ def test_a_corner_held_to_a_projected_point_is_told_from_it():
     ]
     told = {e.id: e.source for e in laid.entities if e.source is not None}
     assert told == {"vertex": ProjectionSource("vertex", (10.0, 10.0, 3.0))}
+
+
+@pytest.mark.parametrize(("which", "kind"), [("Major", "major_axis"), ("Minor", "minor_axis")])
+def test_a_dimension_of_an_arc_of_an_ellipse_names_the_arc(which, kind):
+    arc = {
+        "center": {"u": 1.0, "v": 2.0},
+        "major": [1.0, 0.0],
+        "radii": [4.0, 3.0],
+        "range": [0.0, math.pi],
+    }
+    curve = SketchEntity("e", "ellipse", False, arc)
+    shape = {"type": "SketchEllipticalArc", "centre": [1.0, 2.0], "start": [-3.0, 2.0], "end": [5.0, 2.0]}
+    record = {"type": f"SketchEllipse{which}RadiusDimension", "ellipse": shape}
+    sketch = _sketch("s", curve)
+    assert definitions._dimension(sketch, record) == {"kind": kind, "entity": "e"}
+    shape["end"] = [1.0, 5.0]
+    assert definitions._dimension(sketch, record) is None
+    # Without the arc, which Fusion can fail to give: the sketch's only one, and none of several.
+    del record["ellipse"]
+    assert definitions._dimension(sketch, record) == {"kind": kind, "entity": "e"}
+    assert definitions._dimension(_sketch("s", curve, dataclasses.replace(curve, id="f")), record) is None

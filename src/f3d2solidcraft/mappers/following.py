@@ -6,10 +6,10 @@ import math
 import re
 
 from f3d2solidcraft.engine import CommandRefused, roll_back
-from f3d2solidcraft.geometry import _cross
+from f3d2solidcraft.geometry import _cross, plane_spec
 from f3d2solidcraft.mappers import Context
 from f3d2solidcraft.mappers.params import embedded, named_length, negated
-from f3d2solidcraft.model import Sketch, StandsOn, Vec3
+from f3d2solidcraft.model import Frame, Sketch, StandsOn, Vec3
 
 # How small a share of a unit normal along an axis is none.
 PLANE_DUST = 1e-12
@@ -56,6 +56,78 @@ def followed(ctx: Context, sketch: Sketch, plane: dict, normal: Vec3, warnings: 
     ]
     warnings.append(f"its plane follows {', '.join(said)}")
     return {**plane, "origin": origin}
+
+
+def turned_plane(ctx: Context, sketch: Sketch, frame: Frame, warnings: list[str]) -> str | None:
+    """The name of a plane turned about the edge the sketch's plane is, by the same parameter, or None.
+
+    The engine turns a plane from a base, and what comes out has the base's own axes. So the base is the
+    sketch's plane as it is before the turn, held by a sketch of ours whose one point is its origin; the
+    engine brings it onto the edge, wherever that goes, and turns it. None where the edge or the
+    parameter is not found, or where the plane does not come out where the file has the sketch.
+    """
+    from f3d2solidcraft.mappers.components import placed_point
+
+    turn = sketch.stands_on.turn if sketch.stands_on is not None else None
+    angle = named_length(ctx, turn.parameter, turn.degrees, "deg") if turn is not None else None
+    if angle is None:
+        return None
+    point = placed_point(ctx, sketch.stands_on.point)
+    tip = placed_point(ctx, tuple(p + a for p, a in zip(sketch.stands_on.point, turn.about)))
+    about = tuple(t - p for t, p in zip(tip, point))
+    found = _mark(ctx, point, frame.normal, sketch.stands_on, about)
+    if found is None or "edge" not in found[1]:
+        return None
+    body, pick, _ = found
+    held = f"Turned {len(ctx.engine.timeline_ids())}"
+    params = {"base": f"{held} base", "axis": {**pick, "body": body}, "through_axis": True, "name": held}
+    off = tuple(o - p for o, p in zip(frame.origin, point))
+    origin = tuple(p + d for p, d in zip(point, _spun(off, about, -turn.degrees)))
+    before = Frame(origin, *(_spun(v, about, -turn.degrees) for v in (frame.normal, frame.u_axis)))
+    depth, timeline = ctx.engine.undo_depth(), ctx.engine.timeline_ids()
+    try:
+        ctx.engine.execute("sketch.create", {"plane": plane_spec(before), "name": f"{held} origin"})
+        ctx.engine.execute("sketch.point", {"point": [0, 0], "connect": False})
+        ctx.engine.execute("sketch.finish", {})
+        ctx.engine.execute("browser.visibility", {"visible": False, "items": [f"{held} origin"]})
+        base = {"base": {"sketch": f"{held} origin"}, "offset": "0 mm", "name": f"{held} base"}
+        ctx.engine.execute("construct.plane.offset", base)
+        # The engine takes the edge's own way for the turn, and does not say which that is.
+        quarter = _spun(before.normal, about, 90.0)
+        ours = _plane_at(ctx, {**params, "angle": "90 deg"}).normal
+        params["angle"] = angle if sum(a * b for a, b in zip(ours, quarter)) > 0 else negated(angle)
+        there = _plane_at(ctx, params)
+        if any(
+            math.dist(getattr(there, k), getattr(frame, k)) > VERTEX_DUST
+            for k in ("origin", "normal", "u_axis")
+        ):
+            roll_back(ctx.engine, depth, timeline)
+            return None
+        ctx.engine.execute("construct.plane.at_angle", params)
+    except CommandRefused:
+        roll_back(ctx.engine, depth, timeline)
+        return None
+    warnings.append(f"its plane turns about the edge it stands on, by {turn.parameter}")
+    return held
+
+
+def _plane_at(ctx: Context, params: dict) -> Frame:
+    """Where the engine puts a plane at an angle, read from a sketch on it; nothing of it is left."""
+    depth, timeline = ctx.engine.undo_depth(), ctx.engine.timeline_ids()
+    ctx.engine.execute("construct.plane.at_angle", params)
+    ctx.engine.execute("sketch.create", {"plane": params["name"], "name": f"{params['name']} seen"})
+    ctx.engine.execute("sketch.finish", {})
+    there = ctx.engine.query("sketch.inspect", {"sketch": f"{params['name']} seen"})["world_plane"]
+    roll_back(ctx.engine, depth, timeline)
+    x, y = tuple(there["x_dir"]), tuple(there["y_dir"])
+    return Frame(tuple(there["origin"]), _cross(x, y), x)
+
+
+def _spun(v: Vec3, about: Vec3, degrees: float) -> Vec3:
+    """A vector turned right-handed about a unit direction."""
+    c, s = math.cos(math.radians(degrees)), math.sin(math.radians(degrees))
+    along = sum(a * b for a, b in zip(v, about))
+    return tuple(c * a + s * b + (1 - c) * along * d for a, b, d in zip(v, _cross(about, v), about))
 
 
 def _level(ctx: Context, on: StandsOn) -> tuple[str, float] | None:
@@ -112,16 +184,22 @@ def _level(ctx: Context, on: StandsOn) -> tuple[str, float] | None:
     return ctx.levels[key]
 
 
-def _mark(ctx: Context, point, normal, on: StandsOn) -> tuple[str, dict, list[float]] | None:
+def _mark(
+    ctx: Context, point, normal, on: StandsOn, about: Vec3 | None = None
+) -> tuple[str, dict, list[float]] | None:
     """What of a rebuilt body tells a place, how to pick it and the way it runs across the normal.
 
     A straight edge in the plane, or a vertex there where it has none, as a round face: any of a whole
     face, else one at the point. Of several, the one the fewest features made, then the shortest name:
-    the engine finds again what one feature made whatever the others become.
+    the engine finds again what one feature made whatever the others become. With `about`, only an edge
+    on the line that runs that way through the point.
     """
 
     def off(p) -> float:
         return abs(sum((a - b) * n for a, b, n in zip(p, point, normal)))
+
+    def aside(p, way) -> float:
+        return math.dist(_cross(tuple(a - b for a, b in zip(p, point)), way), (0.0, 0.0, 0.0))
 
     def rank(edge) -> tuple[int, int]:
         name = str(edge.get("name"))
@@ -134,6 +212,9 @@ def _mark(ctx: Context, point, normal, on: StandsOn) -> tuple[str, dict, list[fl
         for edge in ctx.engine.query("model.edges", {"body": body}).get("edges") or []:
             a, b, mid = edge["start"], edge["end"], edge["mid"]
             here = [p for p in (a, b) if on.whole or math.dist(p, point) <= VERTEX_DUST]
+            if about is not None:
+                # Along its line rather than at its end: a fillet made since can have shortened it.
+                here = [a, b] if max(aside(a, about), aside(b, about)) <= VERTEX_DUST else []
             if not here or off(here[0]) > VERTEX_DUST:
                 continue
             flat = max(off(a), off(b), off(mid)) <= VERTEX_DUST

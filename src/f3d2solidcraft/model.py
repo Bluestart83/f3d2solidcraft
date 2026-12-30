@@ -135,6 +135,15 @@ class ModelParameter:
 
 
 @dataclass(frozen=True)
+class Turn:
+    """How Fusion turns a plane about an edge: which way the edge runs, the parameter and its degrees."""
+
+    about: Vec3
+    parameter: str
+    degrees: float
+
+
+@dataclass(frozen=True)
 class StandsOn:
     """Where a plane stands on a body: a point of it, and the plane's normal, in component coordinates.
 
@@ -148,6 +157,7 @@ class StandsOn:
     # The file's id of the body, where the feature that made the face says it: another can have a face in
     # the same plane.
     body: str | None = None
+    turn: Turn | None = None
 
 
 @dataclass(frozen=True)

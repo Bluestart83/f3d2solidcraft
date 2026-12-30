@@ -19,7 +19,8 @@ from f3d2solidcraft.geometry import (
 )
 from f3d2solidcraft.mappers import Context, Unsupported, definition, fonts, register
 from f3d2solidcraft.mappers.components import holder_of, placed_frame
-from f3d2solidcraft.mappers.following import followed
+from f3d2solidcraft.mappers.ellipse import axis_ends, hold_axes, quarters
+from f3d2solidcraft.mappers.following import followed, turned_plane
 from f3d2solidcraft.mappers.params import embedded, named_length, negated
 from f3d2solidcraft.mappers.projected import link_point, link_projected
 from f3d2solidcraft.mappers.sketch_pattern import KINDS, copies, is_drawn, make_pattern
@@ -490,6 +491,8 @@ _TYPES = {
     "vertical_distance": "vertical",
     "distance_loci": "distance",
     "distance": "distance",
+    "major_axis": "distance",
+    "minor_axis": "distance",
     "diameter": "diameter",
     "radius": "radius",
     "angle": "angle",
@@ -620,6 +623,27 @@ def _join_free_ends(
             elif met.id != point:
                 _constrain(ctx, "coincident", "sketch.constraint.coincident", {"a": point, "b": met.id})
     return out
+
+
+def _centre(sketch: Sketch, points: list[_Point], e: SketchEntity) -> str | None:
+    """The point of the drawn sketch an ellipse's centre is, or None when nothing brings one there.
+
+    The sketch's origin is one only where the file ties a point of that place to it: an ellipse that
+    happens to be drawn about the origin is free to leave it.
+    """
+    at = tuple(_uv(e.geometry["center"]))
+    here = {
+        p.id
+        for p in sketch.entities
+        if p.kind == "point" and (place := _place_of(p)) and math.dist(place, at) <= POINT_TOLERANCE
+    }
+    for c in sketch.constraints:
+        loci = c.definition.get("loci") if c.kind == "coincident_loci" else None
+        named = [locus for locus in loci or [] if isinstance(locus, dict)]
+        if any(n.get("frame") == "origin" for n in named) and any(n.get("entity") in here for n in named):
+            return "origin"
+    found = _point_at([p for p in points if p[0] != "origin"], at)
+    return found.id if found is not None else None
 
 
 def _named_points(sketch: Sketch) -> list[SketchEntity]:
@@ -1051,6 +1075,8 @@ def _typed(
                     )
                     return _reference(ctx, name, kind, free[:1], placed, tally, why)
                 refs = free
+            elif d.kind in ("major_axis", "minor_axis"):
+                refs = _axis(by_id, points, defn.get("entity"), d.kind == "major_axis")
             else:
                 if d.kind in ("diameter", "radius"):
                     listed = [defn.get("entity")]
@@ -1074,6 +1100,15 @@ def _typed(
     first = next((r for r, d in zip(reasons, ordered) if d.kind in _TYPES), reasons[0])
     tally.skipped[first.reason] += 1
     return [f"dimension {name} ({ordered[0].kind}) skipped: {first.detail}"]
+
+
+def _axis(by_id: dict[str, SketchEntity], points: list[_Point], entity: str, major: bool) -> list[_Ref]:
+    """The two points of the drawn sketch at the ends of one axis of an arc of an ellipse."""
+    e = by_id.get(entity)
+    found = [_point_at(points, at) for at in axis_ends(e, major)] if e is not None and quarters(e) else []
+    if len(found) != 2 or None in found:
+        raise _Skipped("the arc of the ellipse it measures does not reach both ends of that axis")
+    return found
 
 
 def _fallback_refs(
@@ -1276,7 +1311,7 @@ def _draw_text(ctx: Context, e: SketchEntity) -> tuple[dict, list[str]]:
 
     def measured(font: str) -> fonts.Box:
         box = _text_box(ctx, {**params, "font": font, "height": height, "angle": "0 deg"})
-        return _fusion_box(box, g.get("angle") or 0.0, from_baseline=g.get("layout") is None)
+        return _fusion_box(box, g.get("angle") or 0.0, from_baseline=any(map(str.isspace, g["text"])))
 
     params["font"], (low, high), warnings = fonts.drawn(params["font"], measured, side)
     wide, tall = high[0] - low[0], high[1] - low[1]
@@ -1294,7 +1329,7 @@ def _fusion_box(box: fonts.Box, angle: float, from_baseline: bool) -> fonts.Box:
     """The box Fusion gives a text whose outline has this one when it is level, about the same anchor.
 
     Fusion turns the box with the text and gives what holds it, which is more than the turned letters
-    fill. That of a text without a layout starts at the baseline even where every letter is above it.
+    fill. A space has no outline but a place on the baseline, which the box then reaches.
     """
     (x0, y0), (x1, y1) = box
     y0 = min(y0, 0.0) if from_baseline else y0
@@ -1452,7 +1487,10 @@ def build_sketch(sketch: Sketch, name: str | None, ctx: Context) -> list[str]:
     # coordinates and an explicit plane reaches the engine in the world's (spec section 102).
     holder = holder_of(ctx, sketch.id)
     frame = placed_frame(ctx, holder, sketch.frame) if holder is not None else sketch.frame
-    params = {"plane": followed(ctx, sketch, plane_spec(frame), frame.normal, warnings)}
+    plane = turned_plane(ctx, sketch, frame, warnings)
+    if plane is None:
+        plane = followed(ctx, sketch, plane_spec(frame), frame.normal, warnings)
+    params = {"plane": plane}
     if name is not None:
         params["name"] = name
     created = ctx.engine.execute("sketch.create", params)
@@ -1506,6 +1544,9 @@ def build_sketch(sketch: Sketch, name: str | None, ctx: Context) -> list[str]:
     turned = _turned(ctx, created["name"], placed_by_engine) if placed_by_engine else set()
     points = _engine_points(ctx, sketch, turned)
     points += _join_free_ends(ctx, created["name"], drawable, points)
+    for e in drawable:
+        if quarters(e) and not e.derived and e.id not in copied:
+            points += hold_axes(ctx, created["name"], e, _centre(sketch, points, e))
     points += _draw_points(ctx, sketch, frame, points)
     said, tally = _hold(ctx, sketch, created["name"], drawable, points)
     warnings += said

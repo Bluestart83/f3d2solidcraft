@@ -239,6 +239,42 @@ def test_an_outline_through_an_arc_of_an_ellipse_stays_closed_when_it_moves(tool
     assert drawn["arc"]["start_at"] == pytest.approx([10, 1])
 
 
+@pytest.mark.parametrize("turns", [1, 2, 3])
+def test_an_arc_of_an_ellipse_keeps_its_axes_and_answers_to_them(tools, turns):
+    """Drawn as conics, it is still one ellipse: each half axis changes it as a whole ellipse's does."""
+    span = [0.0, turns * math.pi / 2]
+    arc = {"center": _uv((0, 0)), "major": [1.0, 0.0], "radii": [10.0, 6.0], "range": span}
+    entities = [
+        SketchEntity("arc", "ellipse", False, arc),
+        _point("c", (0, 0)),
+        _point("a", (10, 0)),
+        _point("b", (0, 6)),
+    ]
+    constraints = [
+        _held("coincident_loci", loci=[ORIGIN, _entity("c")]),
+        _held("horizontal_points", first=_entity("c"), second=_entity("a")),
+    ]
+    dimensions = [_distance("d1", "c", "a"), _distance("d2", "c", "b")]
+    drawn, _, warnings = _changed(
+        tools, entities, constraints, dimensions, {"d1": 10.0, "d2": 6.0}, {"d1": 12.0, "d2": 5.0}
+    )
+    first = drawn["arc"]
+    assert first["start_at"] == pytest.approx([12, 0]) and first["end_at"] == pytest.approx([0, 5])
+    assert first["apex_at"] == pytest.approx([12, 5])
+    assert first["rho"] == pytest.approx(math.sqrt(2) - 1)
+    assert not [w for w in warnings if "dimension" in w]
+
+
+def test_a_dimension_of_the_whole_axis_of_an_arc_of_an_ellipse_drives_it(tools):
+    arc = {"center": _uv((0, 0)), "major": [1.0, 0.0], "radii": [10.0, 6.0], "range": [0.0, math.pi]}
+    entities = [SketchEntity("arc", "ellipse", False, arc), _point("c", (0, 0)), _point("a", (10, 0))]
+    constraints = [_held("coincident_loci", loci=[ORIGIN, _entity("c")])]
+    dimensions = [SketchDimension("major_axis", "d1", {"entity": "arc"})]
+    drawn, _, warnings = _changed(tools, entities, constraints, dimensions, {"d1": 20.0}, {"d1": 24.0})
+    assert math.dist(drawn["arc"]["start_at"], (0, 0)) == pytest.approx(12)
+    assert not [w for w in warnings if "dimension" in w]
+
+
 def test_a_polygon_stays_regular_when_one_size_changes(tools):
     corners = [(5 * math.cos(math.radians(a)), 5 * math.sin(math.radians(a))) for a in range(0, 360, 60)]
     entities = [_line(f"e{i}", corners[i], corners[(i + 1) % 6]) for i in range(6)]

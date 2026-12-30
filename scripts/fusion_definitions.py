@@ -387,6 +387,7 @@ def _feature(feature) -> dict:
 _MEMBERS = (
     "point",
     "entity",
+    "ellipse",
     "pointOne",
     "pointTwo",
     "pointThree",

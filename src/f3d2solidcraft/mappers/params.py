@@ -184,13 +184,15 @@ def _inlined(parameters: list[Parameter]) -> set[str]:
 
 
 def _shared(design: Design) -> set[str]:
-    """The model parameters written in more than one place: a plane's offset, for the plane and for each
-    sketch that stands on it.
+    """The model parameters written in more than one place: a plane's offset or angle, for the plane and
+    for each sketch that stands on it.
 
     Restated in each, a formula could only be changed place by place, where Fusion has one value: it
     stays a parameter, with its formula.
     """
-    return {name.removeprefix("-") for s in design.sketches.values() for name, _ in s.lifted_by}
+    lifts = {name.removeprefix("-") for s in design.sketches.values() for name, _ in s.lifted_by}
+    turns = [s.stands_on.turn for s in design.sketches.values() if s.stands_on is not None]
+    return lifts | {turn.parameter for turn in turns if turn is not None}
 
 
 def _evaluated(ctx: Context, expression: str) -> dict:
