@@ -1,7 +1,10 @@
 """The host side of the reference recorded in Fusion; what runs in Fusion needs Fusion."""
 
 import importlib.util
+import json
 import runpy
+import sys
+import types
 import zipfile
 from pathlib import Path
 
@@ -48,3 +51,54 @@ def test_a_package_gives_its_one_design(tmp_path):
         archive.writestr("a.f2d", b"drawing")
         archive.writestr("b.f3d", b"design")
     assert fusion_parameters.design_member(package, tmp_path).read_bytes() == b"design"
+
+
+class _Listed(list):
+    count = property(len)
+    item = list.__getitem__
+
+
+class _Fusion:
+    """The little of Fusion's API the recorder uses, for a design that keeps a trace of each change."""
+
+    def __init__(self):
+        self.opened, self.closed = [], 0
+        self.version, self.activeDocument, self.documents = "0", None, _Listed()
+        self.importManager = self
+
+    def createFusionArchiveImportOptions(self, path):
+        return path
+
+    def importToNewDocument(self, _options):
+        sizes = [types.SimpleNamespace(name=n, unit="mm", value=1.0, expression="10 mm") for n in "ab"]
+        parameters = _Listed(sizes)
+        parameters.itemByName = lambda name: next(p for p in sizes if p.name == name)
+        design = types.SimpleNamespace(
+            designType=1, allParameters=parameters, allComponents=_Listed(), timeline=_Listed()
+        )
+        design.computeAll = lambda: None
+        self.opened.append(design)
+
+        def close(saved):
+            assert saved is False
+            self.closed += 1
+
+        products = types.SimpleNamespace(itemByProductType=lambda _kind: design)
+        return types.SimpleNamespace(products=products, close=close)
+
+
+def test_each_change_is_read_in_an_import_of_its_own(tmp_path, monkeypatch, capsys):
+    fusion = _Fusion()
+    core = types.SimpleNamespace(Application=types.SimpleNamespace(get=lambda: fusion))
+    kinds = types.SimpleNamespace(ParametricDesignType=1)
+    cast = types.SimpleNamespace(cast=lambda design: design)
+    module = types.SimpleNamespace(core=core, fusion=types.SimpleNamespace(Design=cast, DesignTypes=kinds))
+    for name, value in (("adsk", module), ("adsk.core", core), ("adsk.fusion", module.fusion)):
+        monkeypatch.setitem(sys.modules, name, value)
+    request = {"path": "/x.f3d", "out": str(tmp_path / "x.json"), "seconds": 60}
+    monkeypatch.setattr(fusion_parameters, "REQUEST", request)
+    fusion_parameters.run(None)
+    assert json.loads(capsys.readouterr().out) == {"done": 2, "of": 2}
+    assert len(fusion.opened) == fusion.closed == 3
+    shown = [[p.expression for p in design.allParameters] for design in fusion.opened]
+    assert shown == [["10 mm", "10 mm"], ["10.5 mm", "10 mm"], ["10 mm", "10.5 mm"]]

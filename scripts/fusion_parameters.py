@@ -6,8 +6,8 @@ It writes `<design>.parameters.json`: every parameter (the user's and the model'
 what constrains it, the bodies as they are, and for each parameter the bodies once it alone is changed
 by a step (`step_of`). `scripts/parameter_check.py` compares a converted design with it, without Fusion.
 
-The local file is imported into a new untitled document, which is closed without saving: no document
-of the user's is touched. It talks to Fusion's local MCP server as `fusion_definitions.py` does, one
+Each change is made in an import of its own, a new untitled document closed without saving: no document
+of the user's is touched, and nothing is left of the change before. It talks to Fusion's local MCP server as `fusion_definitions.py` does, one
 short script at a time under a lock (`/tmp/fusion.lock`), and refuses to start while a document that
 is not an untitled one is open. An interrupted run is taken up where the file on disk left it.
 
@@ -24,7 +24,7 @@ import zipfile
 from pathlib import Path
 
 FORMAT = "f3d2solidcraft.fusion-parameters"
-VERSION = 2
+VERSION = 3
 LOCK = Path("/tmp/fusion.lock")
 REQUEST = {}  # the host writes the request here before it sends this file to Fusion
 
@@ -184,90 +184,95 @@ def _asked(value: float, unit: str) -> str:
     return repr(value) if not unit else f"{value!r} deg" if unit in _ANGLES else f"{value!r} mm"
 
 
-def _differ(before: list, after: list) -> bool:
-    if len(before) != len(after):
-        return True
-    for a, b in zip(before, after):
-        if a["name"] != b["name"] or a["faces"] != b["faces"]:
-            return True
-        if abs((a["volume"] or 0) - (b["volume"] or 0)) > 1e-5 * max(1.0, abs(a["volume"] or 0)):
-            return True
-    return False
+def _opened(app, path: str, read):
+    """What `read` gives of the local file, imported into an untitled document closed without saving."""
+    import adsk.core
+    import adsk.fusion
+
+    before = app.activeDocument
+    options = app.importManager.createFusionArchiveImportOptions(path)
+    document = app.importManager.importToNewDocument(options)
+    try:
+        design = adsk.fusion.Design.cast(document.products.itemByProductType("DesignProductType"))
+        design.computeAll()  # marks what fails in the design as it is, which an import does not
+        return read(design)
+    finally:
+        document.close(False)
+        if before and before.isValid:
+            before.activate()
+
+
+def _start(app, design) -> dict:
+    import adsk.fusion
+
+    return {
+        "format": FORMAT,
+        "version": VERSION,
+        "fusion": app.version,
+        "parametric": design.designType == adsk.fusion.DesignTypes.ParametricDesignType,
+        "bodies": _bodies(design),
+        "unhealthy": _unhealthy(design),
+        "parameters": [_parameter(p) for p in _all(design.allParameters)],
+        "sketches": [_sketch(s) for c in _all(design.allComponents) for s in _all(c.sketches)],
+        "changes": {},
+    }
+
+
+def _change(design, row: dict, wanted: float, usual: set) -> dict:
+    """The design's bodies once one parameter has this value, or what Fusion says when it refuses it."""
+    change = {"value": wanted}
+    try:
+        design.allParameters.itemByName(row["name"]).expression = _asked(wanted, row["unit"])
+        change["unhealthy"] = [u for u in _unhealthy(design) if u["name"] not in usual]
+        change["bodies"] = _bodies(design)
+    except Exception as exc:  # noqa: BLE001  (a refusal is a result)
+        change["refused"] = str(exc)[-400:]
+    return change
 
 
 def run(_context) -> None:
-    """Fusion's entry point: does what the host wrote in `REQUEST` and prints one JSON line."""
+    """Fusion's entry point: does what the host wrote in `REQUEST` and prints one JSON line.
+
+    Every change is read in an import of its own. A document does not always come back to where it was
+    when a parameter is put back: bodies are left split or joined otherwise, at the same volume, and the
+    next change then answers from there.
+    """
     import adsk.core
-    import adsk.fusion
 
     app = adsk.core.Application.get()
     open_now = [(d.name, d.isSaved) for d in _all(app.documents)]
     if any(saved for _, saved in open_now):
         print(json.dumps({"busy": [name for name, saved in open_now if saved]}))
         return
-    before = app.activeDocument
     started = time.monotonic()
     out = Path(REQUEST["out"])
-    data = json.loads(out.read_text(encoding="utf-8")) if out.exists() else None
-    options = app.importManager.createFusionArchiveImportOptions(REQUEST["path"])
-    document = app.importManager.importToNewDocument(options)
-    try:
-        design = adsk.fusion.Design.cast(document.products.itemByProductType("DesignProductType"))
-        design.computeAll()  # marks what fails in the design as it is, which an import does not
-        bodies = _bodies(design)
-        if data is None:
-            data = {
-                "format": FORMAT,
-                "version": VERSION,
-                "fusion": app.version,
-                "parametric": design.designType == adsk.fusion.DesignTypes.ParametricDesignType,
-                "bodies": bodies,
-                "unhealthy": _unhealthy(design),
-                "parameters": [_parameter(p) for p in _all(design.allParameters)],
-                "sketches": [_sketch(s) for c in _all(design.allComponents) for s in _all(c.sketches)],
-                "changes": {},
-            }
-        driven = {d["parameter"] for s in data["sketches"] for d in s["dimensions"] if d["driving"] is False}
-        for row in data["parameters"]:
-            if row["name"] in data["changes"]:
-                continue
-            if time.monotonic() - started > REQUEST["seconds"]:
+    data = json.loads(out.read_text(encoding="utf-8")) if out.exists() else {}
+    if data.get("version") != VERSION:
+        data = _opened(app, REQUEST["path"], lambda design: _start(app, design))
+    driven = {d["parameter"] for s in data["sketches"] for d in s["dimensions"] if d["driving"] is False}
+    usual = {u["name"] for u in data["unhealthy"]}
+    for row in data["parameters"]:
+        if row["name"] in data["changes"]:
+            continue
+        if time.monotonic() - started > REQUEST["seconds"]:
+            break
+        if row["value"] is None or row["name"] in driven:
+            data["changes"][row["name"]] = {"skipped": "driven" if row["name"] in driven else "no value"}
+            continue
+        clock = time.monotonic()
+        for wanted in steps_of(row["value"], row["unit"], row["count"]):
+            change = _opened(
+                app,
+                REQUEST["path"],
+                lambda design, row=row, wanted=wanted: _change(design, row, wanted, usual),
+            )
+            # A size with no room above it often has some below: a parameter Fusion can change is
+            # recorded where it can.
+            if "refused" not in change and not change["unhealthy"]:
                 break
-            if row["value"] is None or row["name"] in driven:
-                data["changes"][row["name"]] = {"skipped": "driven" if row["name"] in driven else "no value"}
-                continue
-            parameter = design.allParameters.itemByName(row["name"])
-            clock = time.monotonic()
-            usual = {u["name"] for u in data["unhealthy"]}
-            for wanted in steps_of(row["value"], row["unit"], row["count"]):
-                change = {"value": wanted}
-                try:
-                    parameter.expression = _asked(wanted, row["unit"])
-                    change["unhealthy"] = [u for u in _unhealthy(design) if u["name"] not in usual]
-                    change["bodies"] = _bodies(design)
-                except Exception as exc:  # noqa: BLE001  (a refusal is a result)
-                    change["refused"] = str(exc)[-400:]
-                # A size with no room above it often has some below: a parameter Fusion can change is
-                # recorded where it can.
-                if "refused" not in change and not change["unhealthy"]:
-                    break
-                _try(lambda row=row, p=parameter: setattr(p, "expression", row["expression"]))
-            restored = True
-            try:
-                parameter.expression = row["expression"]
-                restored = not _differ(bodies, _bodies(design))
-            except Exception:  # noqa: BLE001
-                restored = False
-            change["ms"] = round(1000 * (time.monotonic() - clock))
-            data["changes"][row["name"]] = change
-            if not restored:
-                change["not_restored"] = True
-                break  # the next script starts from the file again
-        out.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
-    finally:
-        document.close(False)
-        if before and before.isValid:
-            before.activate()
+        change["ms"] = round(1000 * (time.monotonic() - clock))
+        data["changes"][row["name"]] = change
+    out.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
     print(json.dumps({"done": len(data["changes"]), "of": len(data["parameters"])}))
 
 

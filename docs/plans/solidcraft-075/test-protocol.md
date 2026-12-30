@@ -52,9 +52,9 @@ needed once per design.
     python3 scripts/fusion_parameters.py <design.f3d> --out <references>
     python3 scripts/parameter_check.py <design.solidcraft> --reference <references> --out <results>
 
-The first runs in the owner's Fusion: it imports the local file into a new document, changes each
-parameter alone from the design's own state (5 %, one more for a count, 0.5 mm or 1 degree from zero, the
-other way round where the first fails), records every body, puts it back, and closes without saving. It
+The first runs in the owner's Fusion: for each parameter it imports the local file into a new document (one
+that served before may answer from what is left of the last change), changes that parameter alone (5 %, one more for a count, 0.5 mm or 1 degree from zero, the
+other way round where the first fails), records every body, and closes without saving. It
 takes `/tmp/fusion.lock` for each script and does not start while a saved document is open.
 
 The second needs no Fusion. Per parameter: `same`; `same_with_other_faces` (volume, box and centre of mass
