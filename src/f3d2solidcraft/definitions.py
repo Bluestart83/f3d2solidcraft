@@ -309,14 +309,15 @@ class _Overlay:
         if sid is None:
             return
         sketch, told = self.sketches[sid], {}
+        # A curve can be drawn right over a projected one: only the projected ones are looked at.
+        projected = dataclasses.replace(sketch, entities=tuple(e for e in sketch.entities if e.derived))
         for theirs in record.get("projected") or []:
-            entity, source = _found(sketch, theirs), self._source(theirs.get("source") or {})
+            entity, source = _found(projected, theirs), self._source(theirs.get("source") or {})
             if entity not in (None, _ORIGIN) and source is not None:
                 told[entity] = source
         if told:
             entities = tuple(
-                dataclasses.replace(e, source=told[e.id]) if e.derived and e.id in told else e
-                for e in sketch.entities
+                dataclasses.replace(e, source=told[e.id]) if e.id in told else e for e in sketch.entities
             )
             self.sketches[sid] = dataclasses.replace(sketch, entities=entities)
 

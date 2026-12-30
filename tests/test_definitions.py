@@ -1096,6 +1096,19 @@ def test_a_corner_held_to_a_projected_point_is_told_from_it():
     assert told == {"vertex": ProjectionSource("vertex", (10.0, 10.0, 3.0))}
 
 
+def test_a_projected_circle_is_told_from_the_one_drawn_over_it():
+    at = {"center": {"u": 5.0, "v": 5.0}, "radius": 2.0}
+    circles = [SketchEntity(n, "circle", False, at, derived=n == "rim") for n in ("drawn", "rim")]
+    design = _design(_extrude(), [_sketch("a", *_square("a", 0, 0, 10), *circles)])
+    data = _sidecar({"operation": "new_body"})
+    source = {"type": "BRepEdge", "in_root": False, "point": [3.0, 5.0, 0.0]}
+    shape = {"type": "SketchCircle", "centre": [5.0, 5.0], "radius": 2.0}
+    data["sketches"][0] |= {"projected": [{**shape, "source": source}]}
+    laid = definitions.overlay(design, data).sketches["a"]
+    told = {e.id: e.source for e in laid.entities if e.source is not None}
+    assert told == {"rim": ProjectionSource("edge", (3.0, 5.0, 0.0))}
+
+
 @pytest.mark.parametrize(("which", "kind"), [("Major", "major_axis"), ("Minor", "minor_axis")])
 def test_a_dimension_of_an_arc_of_an_ellipse_names_the_arc(which, kind):
     arc = {

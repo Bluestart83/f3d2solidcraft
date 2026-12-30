@@ -84,7 +84,7 @@ def link_projected(
     for e, marks in wanted:
         if e.id in linked:
             continue
-        near = [s for s in sources if _same(marks, s.marks)]
+        near = [s for s in sources if _same(marks, s.marks, stated=e.source is not None)]
         if e.source is not None:
             near = _stated(ctx, plane, e.source, near)
         if not near:
@@ -360,10 +360,12 @@ def _marks(e: SketchEntity) -> _Marks | None:
     return None
 
 
-def _same(wanted: _Marks, seen: _Marks) -> bool:
+def _same(wanted: _Marks, seen: _Marks, stated: bool = False) -> bool:
     """Whether a source is seen as the wanted curve.
 
-    An arc seen edge on is a line, and its middle is then on that line and not halfway along it.
+    An arc seen edge on is a line, and its middle is then on that line and not halfway along it. A circle
+    has no end for anything to be drawn onto, which is what `SOURCE_TOLERANCE` is for: where Fusion states
+    the source, its radius may be off by what a rebuilt edge may.
     """
 
     def near(p: _Flat, q: _Flat) -> bool:
@@ -371,7 +373,8 @@ def _same(wanted: _Marks, seen: _Marks) -> bool:
 
     if wanted.ends is None or seen.ends is None:
         round_ = wanted.ends is None and seen.ends is None and near(wanted.middle, seen.middle)
-        return round_ and abs(wanted.radius - seen.radius) <= SOURCE_TOLERANCE
+        slack = STATED_TOLERANCE if stated else SOURCE_TOLERANCE
+        return round_ and abs(wanted.radius - seen.radius) <= slack
     (a0, a1), (b0, b1) = wanted.ends, seen.ends
     if not ((near(a0, b0) and near(a1, b1)) or (near(a0, b1) and near(a1, b0))):
         return False

@@ -80,6 +80,32 @@ def test_a_circle_projected_from_a_bore_keeps_its_size(tools):
         assert _curve(eng, ctx, "s", "c")["radius"] == pytest.approx(6)
 
 
+@pytest.mark.parametrize("stated", [True, False])
+def test_a_circle_whose_source_fusion_states_follows_it_through_a_solver_s_rounding(tools, stated):
+    """A circle tangent to the projected one it lies on is as wide as it, and grows with it."""
+    with Engine(tools.solidcraft_cli) as eng:
+        eng.new_design()
+        eng.execute("parameters.add", {"name": "W", "expression": "20 mm"})
+        eng.execute("solid.cylinder", {"base": [0, 0, 0], "diameter": "W", "height": 5})
+        rim = dataclasses.replace(
+            _circle("rim", (0, 0), 10 + 2e-7, derived=True),
+            source=ProjectionSource("edge", (-10.0, 0.0, 5.0)) if stated else None,
+        )
+        held = [
+            SketchConstraint(
+                "coincident_loci",
+                {"loci": [{"kind": "frame", "frame": "origin"}, {"kind": "entity", "entity": "c"}]},
+            ),
+            SketchConstraint("tangent", {"first": "drawn", "second": "rim"}),
+        ]
+        centre = SketchEntity("c", "point", False, {"position": {"u": 0.0, "v": 0.0}})
+        seen = (_circle("drawn", (0, 0), 10 + 2e-7), rim, centre)
+        ctx, warnings = _built(eng, _sketch("s", 5.0, seen, held), bodies=["Body1"])
+        assert any("do not follow" in w for w in warnings) is not stated
+        _grow(eng, 24)
+        assert _curve(eng, ctx, "s", "drawn")["radius"] == pytest.approx(12 if stated else 10, abs=1e-5)
+
+
 def test_a_curve_projected_from_an_earlier_sketch_follows_it(tools):
     with Engine(tools.solidcraft_cli) as eng:
         eng.new_design()
