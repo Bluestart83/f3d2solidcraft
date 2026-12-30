@@ -33,6 +33,8 @@
 - A mirror or pattern whose copy is one body with its seed in the file is joined to it. The copy was a body of
   its own that nothing later could reach, and a combine then took the seed alone and was reported exact. Every
   feature is now held to the bodies the file has after it: a piece left over or left out is never exact.
+- A mesh that is not closed is inserted and checked by its triangles, their area and its box, and the report
+  says it has no volume to measure. It was refused for want of one.
 
 ## 0.4.2
 
