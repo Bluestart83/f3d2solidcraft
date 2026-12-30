@@ -144,7 +144,9 @@ def _whole_faces(
         except CommandRefused:
             continue
         curves = {c["id"]: c for c in ctx.engine.query("sketch.inspect", {})["curves"]}
-        outline = _as_outline(members, [curves[c] for c in made["created"].get("curves", ())])
+        # Of a long outline `created` holds only the count; the link names every curve of it.
+        drawn = [curves[c] for link in made["links"] for c in link["curves"]]
+        outline = _as_outline(members, drawn)
         if outline is None:
             ctx.engine.undo()
         else:

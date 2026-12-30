@@ -284,6 +284,31 @@ def test_a_corner_seen_edge_on_is_the_line_it_projects_to(tools):
     assert not [w for w in warnings if "do not follow" in w]
 
 
+def test_a_face_of_a_long_outline_is_one_link(tools):
+    """Of many curves the engine's reply holds the count, and names them in the link alone."""
+    teeth = 12
+    comb = [(0.0, 0.0), (2.0 * teeth, 0.0)]
+    for i in reversed(range(teeth)):
+        comb += [(2.0 * i + 2, 5.0), (2.0 * i + 1, 8.0)]
+    comb.append((0.0, 5.0))
+    with Engine(tools.solidcraft_cli) as eng:
+        eng.new_design()
+        eng.execute("sketch.create", {"plane": "xy", "name": "comb"})
+        eng.execute("sketch.line", {"points": comb, "closed": True})
+        eng.execute("sketch.finish", {})
+        eng.execute("solid.extrude", {"sketch": "comb", "distance": 5})
+        face = ProjectionSource("face", (1.0, 1.0, 5.0), (0.0, 0.0, 1.0))
+        around = zip(comb, comb[1:] + comb[:1])
+        seen = tuple(
+            dataclasses.replace(_line(f"e{i}", a, b, derived=True), source=face)
+            for i, (a, b) in enumerate(around)
+        )
+        ctx, _ = _built(eng, _sketch("s", 5.0, seen), bodies=["Body1"])
+        links = eng.query("sketch.inspect", {"sketch": "s"})["links"]
+        assert [link["source"]["type"] for link in links] == ["face"]
+        assert len({ctx.curve_ids[e.id] for e in seen}) == len(comb)
+
+
 def test_a_face_whose_outline_the_engine_cuts_otherwise_is_still_one_link(tools):
     """A rounded corner is two arcs in the file and one in the engine: they are the same stretch."""
     with Engine(tools.solidcraft_cli) as eng:
