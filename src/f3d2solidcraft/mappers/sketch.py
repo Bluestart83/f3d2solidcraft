@@ -553,7 +553,7 @@ def _turned(ctx: Context, name: str, entities: list[SketchEntity]) -> set[str]:
     curves = {c["id"]: c for c in ctx.engine.query("sketch.inspect", {"sketch": name})["curves"]}
     out = set()
     for e in entities:
-        if e.kind not in ("line", "arc"):
+        if e.kind not in ("line", "arc") or len(ctx.curve_ids[e.id]) != 1:
             continue
         g, there = e.geometry, curves[ctx.curve_ids[e.id][0]]
         if e.kind == "line":
@@ -1442,7 +1442,7 @@ def build_sketch(sketch: Sketch, name: str | None, ctx: Context) -> list[str]:
     created = ctx.engine.execute("sketch.create", params)
     linked, said = link_projected(ctx, sketch.id, frame, [e for e in drawable if e.derived])
     warnings += said
-    ctx.curve_ids.update({entity: (cid,) for entity, cid in linked.items()})
+    ctx.curve_ids.update(linked)
     # What a pattern makes is not drawn: its copies come from its seeds, once those are there.
     by_id = {e.id: e for e in sketch.entities}
     patterns = [c for c in sketch.constraints if c.kind in KINDS]

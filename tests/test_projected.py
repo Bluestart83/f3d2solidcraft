@@ -1,6 +1,7 @@
 """A projected curve follows the edge or the sketch curve it is projected from."""
 
 import dataclasses
+import math
 
 import pytest
 
@@ -279,5 +280,42 @@ def test_a_corner_seen_edge_on_is_the_line_it_projects_to(tools):
         )
         _grow(eng, 24)
         ends = _curve(eng, ctx, "s", "p")
+        assert sorted([ends["start_at"][0], ends["end_at"][0]]) == pytest.approx([21, 24])
+    assert not [w for w in warnings if "do not follow" in w]
+
+
+def test_a_face_whose_outline_the_engine_cuts_otherwise_is_still_one_link(tools):
+    """A rounded corner is two arcs in the file and one in the engine: they are the same stretch."""
+    with Engine(tools.solidcraft_cli) as eng:
+        eng.new_design()
+        eng.execute("parameters.add", {"name": "W", "expression": "20 mm"})
+        eng.execute("solid.box", {"length": "W", "width": 10, "height": 5, "corner": [0, 0, 0]})
+        eng.execute("solid.fillet", {"edges": [[20, 0, 2.5]], "radius": "3 mm"})
+        sides = [((0, 0), (17, 0)), ((20, 3), (20, 10)), ((20, 10), (0, 10)), ((0, 10), (0, 0))]
+        turn = math.pi / 4
+        corner = [
+            SketchEntity(
+                f"a{i}",
+                "arc",
+                False,
+                {
+                    "center": {"u": 17.0, "v": 3.0},
+                    "radius": 3.0,
+                    "start_angle": -math.pi / 2 + i * turn,
+                    "end_angle": -math.pi / 2 + (i + 1) * turn,
+                },
+                derived=True,
+            )
+            for i in range(2)
+        ]
+        lines = [_line(f"e{i}", a, b, derived=True) for i, (a, b) in enumerate(sides)]
+        face = ProjectionSource("face", (10.0, 5.0, 5.0), (0.0, 0.0, 1.0))
+        seen = tuple(dataclasses.replace(e, source=face) for e in (*lines, *corner))
+        ctx, warnings = _built(eng, _sketch("s", 5.0, seen), bodies=["Body1"])
+        links = eng.query("sketch.inspect", {"sketch": "s"})["links"]
+        assert [link["source"]["type"] for link in links] == ["face"]
+        assert ctx.curve_ids["a0"] == ctx.curve_ids["a1"]
+        _grow(eng, 24)
+        ends = _curve(eng, ctx, "s", "a0")
         assert sorted([ends["start_at"][0], ends["end_at"][0]]) == pytest.approx([21, 24])
     assert not [w for w in warnings if "do not follow" in w]

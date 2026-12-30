@@ -6,7 +6,7 @@ import math
 from typing import NamedTuple
 
 from f3d2solidcraft.engine import CommandRefused
-from f3d2solidcraft.geometry import _cross, _uv
+from f3d2solidcraft.geometry import _cross, _uv, entity_points
 from f3d2solidcraft.mappers import Context
 from f3d2solidcraft.mappers.sketch_pattern import is_drawn
 from f3d2solidcraft.model import Frame, ProjectionSource, SketchEntity, Vec3
@@ -65,8 +65,8 @@ class _Plane:
 
 def link_projected(
     ctx: Context, sketch_id: str, frame: Frame, entities: list[SketchEntity]
-) -> dict[str, str]:
-    """Project into the open sketch the sources of these curves; the file's id to the engine's curve.
+) -> tuple[dict[str, tuple[str, ...]], list[str]]:
+    """Project into the open sketch the sources of these curves; the file's id to the engine's curves.
 
     The source is an edge of a rebuilt body, or a curve of an earlier sketch, whose projection on the
     plane is that very curve. Linked, the curve follows its source when a parameter moves it. Of several
@@ -79,7 +79,7 @@ def link_projected(
         return {}, []
     plane = _Plane(frame)
     sources = _edges(ctx, plane) + _curves(ctx, plane, sketch_id)
-    linked = _whole_faces(ctx, plane, wanted, sources)
+    linked = _whole_faces(ctx, plane, entities, sources)
     chosen: list[str] = []
     for e, marks in wanted:
         if e.id in linked:
@@ -95,8 +95,8 @@ def link_projected(
         except CommandRefused:
             continue
         curves = made["created"]["curves"]
-        if len(curves) == 1 and curves[0] not in linked.values():
-            linked[e.id] = curves[0]
+        if len(curves) == 1 and (curves[0],) not in linked.values():
+            linked[e.id] = (curves[0],)
             if (
                 e.source is None
                 and max(s.height for s in near) - min(s.height for s in near) > SOURCE_TOLERANCE
@@ -112,26 +112,28 @@ def link_projected(
 
 
 def _whole_faces(
-    ctx: Context, plane: _Plane, wanted: list[tuple[SketchEntity, _Marks]], sources: list[_Source]
-) -> dict[str, str]:
+    ctx: Context, plane: _Plane, entities: list[SketchEntity], sources: list[_Source]
+) -> dict[str, tuple[str, ...]]:
     """Project each face Fusion states whole, as it does: the file's ids to the engine's curves.
 
     One link to a face outlives a change of its outline, where a link to each edge loses the ones that
-    change. Taken only where the face gives the very curves the file has from it, all of them; else each
+    change. Taken only where the face gives the outline the file has from it (`_as_outline`); else each
     curve is linked by itself.
     """
-    faces: dict[ProjectionSource, list[tuple[SketchEntity, _Marks]]] = {}
-    for e, marks in wanted:
+    faces: dict[ProjectionSource, list[SketchEntity]] = {}
+    for e in entities:
         if e.source is not None and e.source.kind == "face":
-            faces.setdefault(e.source, []).append((e, marks))
-    linked: dict[str, str] = {}
+            faces.setdefault(e.source, []).append(e)
+    linked: dict[str, tuple[str, ...]] = {}
     for face, members in faces.items():
         bodies = [
             {s.ref["body"] for s in _stated(ctx, plane, face, [s for s in sources if _same(marks, s.marks)])}
-            for _, marks in members
+            for marks in map(_marks, members)
+            if marks is not None
         ]
-        shared = set.intersection(*bodies)
-        flags = {e.construction for e, _ in members}
+        found = [names for names in bodies if names]
+        shared = set.intersection(*found) if found else set()
+        flags = {e.construction for e in members}
         if len(shared) != 1 or len(flags) != 1:
             continue
         from f3d2solidcraft.mappers.components import placed_point
@@ -142,13 +144,78 @@ def _whole_faces(
         except CommandRefused:
             continue
         curves = {c["id"]: c for c in ctx.engine.query("sketch.inspect", {})["curves"]}
-        mine = [curves[c] for c in made["created"].get("curves", ())]
-        found = {e.id: [c["id"] for c in mine if is_drawn(e, c, SOURCE_TOLERANCE)] for e, _ in members}
-        if len(mine) == len(members) and all(len(ids) == 1 for ids in found.values()):
-            linked |= {e: ids[0] for e, ids in found.items()}
-        else:
+        outline = _as_outline(members, [curves[c] for c in made["created"].get("curves", ())])
+        if outline is None:
             ctx.engine.undo()
+        else:
+            linked |= outline
     return linked
+
+
+def _as_outline(members: list[SketchEntity], drawn: list[dict]) -> dict[str, tuple[str, ...]] | None:
+    """The engine's curves of one face for each of the file's, or None where they are not one outline.
+
+    Curve for curve; and where the engine cuts a stretch of the outline into other curves, the stretch as
+    a whole, known by its two ends: every curve of it then stands for all of it.
+    """
+    out: dict[str, tuple[str, ...]] = {}
+    left = {c["id"]: c for c in drawn}
+    other = []
+    for e in members:
+        same = [i for i, c in left.items() if is_drawn(e, c, SOURCE_TOLERANCE)]
+        if len(same) == 1:
+            out[e.id] = (same[0],)
+            del left[same[0]]
+        else:
+            other.append(e)
+    ends = [(c["id"], c.get("start_at"), c.get("end_at")) for c in left.values()]
+    for i, (cid, start, _) in enumerate(ends):
+        if start is None and left[cid].get("points_at"):  # a spline is held by its first and last poles
+            ends[i] = (cid, left[cid]["points_at"][0], left[cid]["points_at"][-1])
+    if any(start is None or end is None for _, start, end in ends):
+        return None
+    theirs = _stretches([(e.id, *(entity_points(e)[k] for k in (0, -1))) for e in other])
+    ours = _stretches(ends)
+    if theirs is None or ours is None or len(theirs) != len(ours):
+        return None
+    for (a, b), names in theirs:
+        spans = [ids for (c, d), ids in ours if _met(a, c) and _met(b, d) or _met(a, d) and _met(b, c)]
+        if len(spans) != 1:
+            return None
+        out |= dict.fromkeys(names, tuple(spans[0]))
+    return out
+
+
+def _met(p: _Flat, q: _Flat) -> bool:
+    return math.dist(p, q) <= SOURCE_TOLERANCE
+
+
+def _stretches(curves: list[tuple[str, _Flat, _Flat]]) -> list[tuple[tuple[_Flat, _Flat], list[str]]] | None:
+    """Curves joined end to end, as open stretches: their two ends and their names. None if one closes."""
+    out = []
+    waiting = list(curves)
+    while waiting:
+        name, a, b = waiting.pop()
+        names = [name]
+        while step := next(
+            (c for c in waiting if any(_met(p, q) for p in (a, b) for q in c[1:])),
+            None,
+        ):
+            waiting.remove(step)
+            names.append(step[0])
+            _, c, d = step
+            if _met(b, c):
+                b = d
+            elif _met(b, d):
+                b = c
+            elif _met(a, c):
+                a = d
+            else:
+                a = c
+        if _met(a, b):
+            return None
+        out.append(((a, b), names))
+    return out
 
 
 def _stated(ctx: Context, plane: _Plane, source: ProjectionSource, near: list[_Source]) -> list[_Source]:
