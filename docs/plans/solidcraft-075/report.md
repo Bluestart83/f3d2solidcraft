@@ -473,3 +473,60 @@ closer, both in the design of the loft: +1119 for +1233 (it was +1045), and -203
 28 of 35 verified, every count of every design equal, slowest 158.9 s, peak 2.35 GB. The command exits with 1 for one flag:
 one design's peak memory went from 634 to 1080 MB. Run four times more on the same code, it peaked at 636, 837, 661 and
 682 MB: it varies by itself, and what the design gives is unchanged.
+
+## Lot 11: the causes of ours lot 10 found
+
+Measured on 2026-12-30, on the Mac, SolidCraft 0.77.0, cadmpeg main 1d34287671. One cause, one commit, each with a
+synthetic test. No tolerance was changed.
+
+| Cause | Now |
+|---|---|
+| A mirror's copy stood apart from its body, and a combine took the seed alone, reported exact | the copy is joined to its body. After any feature, each body is held to the shells the file gives it, and a leftover body is joined or the feature refused |
+| A mesh that is not closed has no volume, and was refused for that | checked by its triangle count, area and box; the report says it has no volume to measure |
+| A pattern refused after its sketch was solved | the engine meets the sketch's dimensions, which Fusion left about 1e-5 mm off, so the seed itself stands that far from the file's. That offset is measured on the seed and allowed on the copies, no more |
+| A fillet sized by its chord | built as one (`type: chord`), follows the chord's parameter. Among other sizes it is refused, never read as a radius |
+| A copy of a sketch pattern that is a construction curve, its seed not | the flag is set on that copy, the pattern stays |
+| A symmetric extrude measured over its whole length | each side is half of its parameter, as a formula |
+| A profile made of faces of a body only | built from the faces Fusion's definitions name |
+| A spline's tangent handle, a solid line in the file | told by its place (its midpoint on the spline, along it) and drawn as construction |
+| `KeyError` on a projected face | the reply names a circle the sketch holds as two arcs: the curves are read off the sketch |
+| A circle drawn right over another | one boundary, whichever of the two names the region |
+
+**More shells than the file's.** Refused too, but for one measured case. Two pieces that meet along an edge are one shell in
+Fusion, which keeps the edge once, and two in SolidCraft's kernel, which keeps it for each. The engine gives both
+counts of the edges, so each edge counted twice may make two of its shells one of the file's. Three private designs hold
+such bodies, all right.
+
+**Found on the way, ours, fixed**
+
+- A cut through everything ran out of its body, took nothing and was reported exact with a warning. The file states that
+  direction, and its state after the cut shows the other. The cut is turned only where every vertex it left is on
+  the other side. And any feature that leaves a body as it was, where the file gives it other faces, is refused.
+- After a sketch was rolled back, the level measured for it was still remembered, and the next sketch on that face
+  named a parameter that was gone.
+- A base feature with several lumps failed the new count of shells. Its lumps keep the check of their own they had.
+
+**What the designs gain**
+
+Little yet: in two of the three designs concerned a feature SolidCraft refuses comes before what was fixed, and the body
+is imported from there. With the file's own body put in place of each refused feature, everything behind it builds but
+other refusals of SolidCraft's, a mesh cadmpeg leaves unread, and two features that could not be judged, because the body
+put in place cannot be measured.
+One gap is not explained: the fillet sized by its chord leaves 0.22 mm3 more than the file's, 0.07 % of what it removes.
+
+**Bench of the owner's exports (35 files, all with their definitions), against lot 9's**
+
+28 of 35 verified, the same ones, and no design loses a feature. Exact 384 to 387, inferred 10 to 8, imported 156 as
+before, failed 1 to 0. Slowest 154.9 s, peak 2.1 GB. The command exits with 1 for time and memory flags on three
+designs, two of which build more than before.
+
+**Parameters**
+
+- The 18 designs of lot 9: 390 of 557 right, every verdict the same.
+- 11 designs whose reference is new, a baseline apart: 13 of 449. Their final body is imported, so no parameter moves it.
+
+**Gates, at `c65b33c`**
+
+- ruff: clean
+- plain suite: 724 passed, 153 skipped
+- with the corpus: 872 passed, 5 skipped
