@@ -102,8 +102,12 @@ def text_links(ctx: Context, picks: list[FusionPick], sketch_name: str) -> list[
     return links
 
 
-def selections(ctx: Context, picks: tuple[FusionPick, ...]) -> list[Selection]:
-    """The picks as the fewest selections one command each can take, in the order Fusion lists them."""
+def selections(ctx: Context, picks: tuple[FusionPick, ...], bodies: tuple[str, ...] = ()) -> list[Selection]:
+    """The picks as the fewest selections one command each can take, in the order Fusion lists them.
+
+    `bodies` are the file's bodies the feature leaves: where no sketch is picked, theirs is the
+    component whose coordinates the faces are in.
+    """
     from f3d2solidcraft.mappers.components import holder_of, world_transform
 
     out: list[Selection] = []
@@ -113,7 +117,8 @@ def selections(ctx: Context, picks: tuple[FusionPick, ...]) -> list[Selection]:
     for (kind, sid), members in groups.items():
         if kind == "face":
             # A face Fusion names in a component's coordinates, the one the sketches beside it are in.
-            holder = next((holder_of(ctx, p.sketch) for p in picks if p.sketch is not None), None)
+            beside = [p.sketch for p in picks if p.sketch is not None] or bodies
+            holder = next((holder_of(ctx, key) for key in beside), None)
             placement = world_transform(ctx, holder or "")
             points = [_placed(placement, p.point) for p in members]
             params = {"faces": points, "face_body": _face_body(ctx, members[0], placement)}

@@ -2025,12 +2025,13 @@ def _from_fusion(feature: Feature, ctx: Context) -> list[str]:
     operation, targets = _OPERATIONS[ex.op], join_targets(ctx, feature)
     if operation != "new" and not targets:
         raise no_target(ctx, operation)
-    taken = selections(ctx, ex.fusion_picks)
+    taken = selections(ctx, ex.fusion_picks, feature.outputs)
     if operation == "intersect" and len(taken) > 1:
         raise Unsupported(f"it intersects with {len(taken)} selections at once, which is not a sum of them")
     extent, warnings = _extent(ctx, feature)
     several = operation == "new" and len(feature.outputs) > 1
-    normal = ctx.design.sketches[ex.sketch].frame.normal
+    # Without a sketch every pick is a face, and Fusion counts the way out of its body, as the engine does.
+    normal = ctx.design.sketches[ex.sketch].frame.normal if ex.sketch is not None else taken[0].normal
     created: list[str] = []
     changed: list[str] = []
     for number, selection in enumerate(taken, start=1):

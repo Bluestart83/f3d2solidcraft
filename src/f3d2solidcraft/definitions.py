@@ -525,7 +525,8 @@ class _Overlay:
             return feature, []
         if ours.profile_kind in OPAQUE_PROFILES:
             picks = self.picks(record.get("profiles") or [])
-            sid, frame = self._frame(picks)
+            # Faces alone have no sketch: they say themselves which way is out.
+            sid, frame = (None, None) if _one_way(picks) else self._frame(picks)
             if ours.sketch is not None and ours.sketch not in {p.sketch for p in picks}:
                 raise Mismatch("the file takes its profile from another sketch")
             ours = dataclasses.replace(ours, profile_kind="fusion", sketch=sid, fusion_picks=picks)
@@ -936,6 +937,13 @@ def _stops(ours: Extrude, sides: list[dict], frame: Frame | None) -> tuple[Stop 
         return None, None
     second = stop(ours.second_termination, sides[1]) if len(sides) == 2 else None
     return stop(ours.termination, sides[0]), second
+
+
+def _one_way(picks: tuple[FusionPick, ...]) -> bool:
+    """Whether the picks are faces of a body and nothing else, all looking one way."""
+    if any(p.kind != "face" for p in picks):
+        return False
+    return all(_dot(p.normal, picks[0].normal) > 0.0 for p in picks)
 
 
 def _unread(termination: str, target: object) -> bool:

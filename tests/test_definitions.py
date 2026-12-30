@@ -197,6 +197,48 @@ def test_a_face_and_a_region_beside_it_are_one_new_body(tools, tmp_path):
     assert (made["bbox"]["min"][2], made["bbox"]["max"][2]) == pytest.approx((5.0, 9.0))
 
 
+def _tops(ways=(1.0, 1.0)) -> list[dict]:
+    """The top faces of two posts, 5 mm up."""
+    return [
+        {
+            "kind": "face",
+            "point": [x, 5.0, 5.0],
+            "surface": {"kind": "plane", "origin": [0.0, 0.0, 5.0], "normal": [0.0, 0.0, way]},
+        }
+        for x, way in zip((5.0, 35.0), ways)
+    ]
+
+
+@pytest.mark.parametrize(("length", "operation", "left"), [(-2.0, "cut", 3.0), (2.0, "join", 7.0)])
+def test_faces_of_a_body_are_a_profile_without_any_sketch(tools, tmp_path, length, operation, left):
+    """Two faces cut 2 mm down or raised 2 mm, by the parameter Fusion names."""
+    record = {"profiles": _tops(), "sides": [_distance(length, "d1")], "operation": operation}
+    ours = _extrude(profile_kind="native", sketch=None, op=operation, length_mm=None, termination="unread")
+    ours = dataclasses.replace(ours, extent_kind="unknown", target_bodies=("b",))
+    design = definitions.overlay(_design(ours), _sidecar(record))
+    design.parameters.append(Parameter("d1", f"{length} mm", "AlongDistance", "mm", length))
+    with Engine(tools.solidcraft_cli, [tmp_path]) as eng:
+        eng.new_design()
+        eng.execute("solid.box", {"length": 40, "width": 10, "height": 2, "corner": [0, 0, 0]})
+        ctx = Context(eng, design, {}, {}, {}, {"b": eng.body_names()[0]}, {})
+        for x in (0, 30):
+            post = {"length": 10, "width": 10, "height": 3, "corner": [x, 0, 2]}
+            eng.execute("solid.box", {**post, "operation": "join", "targets": eng.body_names()})
+        add_parameters(ctx)
+        map_extrude(design.features[-1], ctx)
+        volumes = [eng.measure()["bodies"][0]["volume_mm3"]]
+        eng.execute("parameters.change", {"changes": {"fusion_d1": f"{length / 2} mm"}})
+        volumes.append(eng.measure()["bodies"][0]["volume_mm3"])
+    assert volumes == pytest.approx([800 + 200 * (left - 2), 800 + 200 * (left - length / 2 - 2)])
+
+
+def test_faces_that_look_two_ways_are_no_profile():
+    record = {"profiles": _tops((1.0, -1.0)), "sides": [_distance(2.0)]}
+    design = definitions.overlay(_design(_extrude(profile_kind="native", sketch=None)), _sidecar(record))
+    assert design.features[-1].extrude.profile_kind == "native"
+    assert "none of its profiles is in a sketch" in design.warnings[-1]
+
+
 def test_a_face_extruded_up_to_a_plane_stops_there(tools, tmp_path):
     """A face as the profile has no sketch: the way it goes is out of its body."""
     ours = _extrude(

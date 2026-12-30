@@ -41,6 +41,7 @@
 - A copy of a sketch's pattern that is a construction curve in the file is one here, whatever its seed is.
 - A symmetric extrude measured over its whole length is built, each side half of its parameter, and a sketch on
   its cap follows that half too.
+- With `--definitions`, an extrude of faces of a body, with no sketch at all, is built from the faces Fusion names.
 
 ## 0.4.2
 
