@@ -1362,8 +1362,16 @@ def test_a_symmetric_extent_per_side_is_two_sides_on_one_parameter():
         "d7",
     )
     assert (ex.second_termination, ex.second_length_mm, ex.second_distance_param) == ("blind", 12.5, "d7")
+    assert not ex.whole_length
     span["value"]["measure"] = "total"
-    assert parse_cadir(doc).features[0].extrude.extent_kind == "symmetric measured total"
+    ex = parse_cadir(doc).features[0].extrude
+    assert (ex.extent_kind, ex.length_mm, ex.second_length_mm, ex.whole_length) == (
+        "two_sided",
+        6.25,
+        6.25,
+        True,
+    )
+    assert ex.distance_param == ex.second_distance_param == "d7"
 
 
 def test_a_side_to_a_face_reads_the_plane_its_pick_is_witnessed_on():

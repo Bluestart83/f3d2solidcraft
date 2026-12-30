@@ -8,7 +8,7 @@ from f3d2solidcraft.mappers.params import add_parameters, follows
 from f3d2solidcraft.mappers.planes import map_work_plane
 from f3d2solidcraft.mappers.shell import map_shell
 from f3d2solidcraft.mappers.sketch import build_sketch
-from f3d2solidcraft.model import Design, Feature, Frame, Parameter, Shell, Sketch, SketchEntity
+from f3d2solidcraft.model import Design, Feature, Frame, Lift, Parameter, Shell, Sketch, SketchEntity
 
 
 def _context(eng, feature, parameter):
@@ -111,7 +111,7 @@ def test_a_plane_and_the_sketch_on_it_share_one_parameter(tools):
         entities=(SketchEntity("l", "line", False, line),),
         profiles=(),
         constraints=(),
-        lifted_by=(("d1", 5.0),),
+        lifted_by=(Lift("d1", 5.0),),
     )
     design = Design(source="", parameters=parameters, sketches={"s": sketch}, features=[], bodies=[])
     with Engine(tools.solidcraft_cli) as eng:

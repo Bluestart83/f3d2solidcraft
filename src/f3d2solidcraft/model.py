@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import NamedTuple
 
 Vec3 = tuple[float, float, float]
 
@@ -160,6 +161,17 @@ class StandsOn:
     turn: Turn | None = None
 
 
+class Lift(NamedTuple):
+    """One parameter a sketch's plane is lifted by. One that is zero now has its sign on its name, `-d4`
+    for one that runs against the normal."""
+
+    parameter: str
+    height: float
+    # What it lifts by over what the parameter is: a half on the cap of an extrude whose parameter is
+    # its whole length, both sides together.
+    share: float = 1.0
+
+
 @dataclass(frozen=True)
 class Sketch:
     id: str
@@ -173,10 +185,9 @@ class Sketch:
     # The dimensions cadmpeg types, with what each one measures (`SketchDimension`).
     typed_dimensions: tuple[SketchDimension, ...] = ()
     # What the sketch's plane follows, as Fusion states it (`definitions`): the parameters whose sum, each
-    # with the signed length it has now, is how far along its normal the plane lies from a fixed one. One
-    # that is zero now has its sign on its name, `-d4` for one that runs against the normal.
+    # with the signed length it lifts by now, is how far along its normal the plane lies from a fixed one.
     # Empty for a plane that follows nothing, or nothing that is read.
-    lifted_by: tuple[tuple[str, float], ...] = ()
+    lifted_by: tuple[Lift, ...] = ()
     # The place on a body the last of those is counted from, where the plane does not end on a fixed one.
     stands_on: StandsOn | None = None
     # Fusion hides a sketch once it has been used, which is nearly always: measured, 86 of the
@@ -260,6 +271,9 @@ class Extrude:
     # taken together: such a side runs against its own way. Both sides so is the same extrude with
     # the sides swapped; one alone puts both limits on one side of the sketch plane.
     backward_sides: tuple[bool, bool] = (False, False)
+    # A symmetric extent whose parameter is the whole length: each side is half of it. The two lengths
+    # above are the halves.
+    whole_length: bool = False
     # Where it starts: `profile_plane`, or `offset` by `start_offset_mm` the way the extrude runs,
     # driven by `start_offset_param` (its negation when `start_offset_negated`).
     origin_kind: str = "profile_plane"

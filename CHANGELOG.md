@@ -39,6 +39,8 @@
   Fusion's own dimensions, a hair from where Fusion left it), and no further.
 - A fillet sized by its chord is built as one, and follows its parameter.
 - A copy of a sketch's pattern that is a construction curve in the file is one here, whatever its seed is.
+- A symmetric extrude measured over its whole length is built, each side half of its parameter, and a sketch on
+  its cap follows that half too.
 
 ## 0.4.2
 

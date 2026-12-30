@@ -190,7 +190,7 @@ def _shared(design: Design) -> set[str]:
     Restated in each, a formula could only be changed place by place, where Fusion has one value: it
     stays a parameter, with its formula.
     """
-    lifts = {name.removeprefix("-") for s in design.sketches.values() for name, _ in s.lifted_by}
+    lifts = {name.removeprefix("-") for s in design.sketches.values() for name, *_ in s.lifted_by}
     turns = [s.stands_on.turn for s in design.sketches.values() if s.stands_on is not None]
     return lifts | {turn.parameter for turn in turns if turn is not None}
 

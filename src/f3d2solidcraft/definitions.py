@@ -26,6 +26,7 @@ from f3d2solidcraft.model import (
     Feature,
     Frame,
     FusionPick,
+    Lift,
     LoftSection,
     ProjectionSource,
     Revolve,
@@ -353,9 +354,7 @@ class _Overlay:
         if lifts or on is not None:
             self.sketches[sid] = dataclasses.replace(self.sketches[sid], lifted_by=tuple(lifts), stands_on=on)
 
-    def _lifts(
-        self, point, normal, on: dict | None, steps: int
-    ) -> tuple[list[tuple[str, float]], StandsOn | None]:
+    def _lifts(self, point, normal, on: dict | None, steps: int) -> tuple[list[Lift], StandsOn | None]:
         """The parameters that carry a plane down what it stands on, and the body they end on.
 
         Each step is checked: the plane must lie from the next one by the very length the parameter
@@ -380,7 +379,7 @@ class _Overlay:
             if not plane.get("base"):
                 return [], None
             amount = plane.get("offset") or {}
-            step = [(amount.get("parameter"), amount.get("value"))]
+            step = [(amount.get("parameter"), amount.get("value"), 1.0)]
             if abs(amount.get("value") or 0.0) <= AGREEMENT:
                 # None today, but a parameter all the same: the plane's own normal says which way.
                 step = []
@@ -389,16 +388,17 @@ class _Overlay:
             way = (plane.get("surface") or {}).get("normal")
             if not step and way and amount.get("parameter") and (lifts or ground is not None):
                 name = amount["parameter"]
-                lifts = [(name if _dot(way, normal) > 0 else f"-{name}", 0.0), *lifts]
+                lifts = [Lift(name if _dot(way, normal) > 0 else f"-{name}", 0.0), *lifts]
             return lifts, ground
         if on.get("type") != "BRepFace":
             return [], None
         cap = self._cap(on)
         if cap is not None:
             extrude, frame = cap
+            share = 0.5 if extrude.whole_length else 1.0
             step = [
-                (extrude.distance_param, extrude.length_mm),
-                (extrude.second_distance_param, extrude.second_length_mm),
+                (extrude.distance_param, extrude.length_mm, share),
+                (extrude.second_distance_param, extrude.second_length_mm, share),
             ]
             under = (frame.origin, frame.normal)
             found = self._down(point, normal, under, step, self.on.get(extrude.sketch), steps)
@@ -432,9 +432,9 @@ class _Overlay:
         below, on = self._lifts(under[0], normal, base, steps - 1)
         if abs(height) <= AGREEMENT:
             return below, on
-        for name, value in step:
+        for name, value, share in step:
             if name and value is not None and abs(abs(value) - abs(height)) <= AGREEMENT:
-                return [(name, height), *below], on
+                return [Lift(name, height, share), *below], on
         return [], None
 
     # --- profiles
@@ -871,9 +871,11 @@ def _extent(ours: Extrude, start: dict, sides: list[dict], frame: Frame | None) 
         raise Mismatch("Fusion gives it no extent")
     if ours.extent_kind == "unknown":
         if sides[0].get("kind") == "symmetric":
-            if sides[0].get("full_length"):
-                raise Mismatch("it is symmetric over its whole length, which is not read from Fusion")
-            sides = [{"kind": "distance", "distance": sides[0].get("distance")}] * 2
+            amount = sides[0].get("distance")
+            if sides[0].get("full_length") and amount and amount.get("value") is not None:
+                amount = {**amount, "value": amount["value"] / 2}
+                ours = dataclasses.replace(ours, whole_length=True)
+            sides = [{"kind": "distance", "distance": amount}] * 2
         ours = dataclasses.replace(ours, extent_kind="two_sided" if len(sides) == 2 else "one_sided")
         if len(sides) == 1 and _turned(sides[0]):
             # One side against the normal is the same side of a reversed extrude.

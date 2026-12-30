@@ -27,6 +27,7 @@ from f3d2solidcraft.model import (
     Feature,
     Frame,
     FusionPick,
+    Lift,
     Loft,
     LoftSection,
     Parameter,
@@ -242,6 +243,36 @@ def test_a_negative_distance_runs_against_the_normal(tools, tmp_path, value, rea
         map_extrude(design.features[-1], _context(eng, design))
         (body,) = eng.measure()["bodies"]
     assert (body["bbox"]["min"][2], body["bbox"]["max"][2]) == pytest.approx(reach)
+
+
+def test_a_symmetric_length_is_half_on_each_side_and_so_is_what_stands_on_its_cap(tools, tmp_path):
+    """Fusion's one parameter is the whole length: the body and the sketch on its cap follow half of it."""
+    amount = {"expression": "10 mm", "value": 10.0, "parameter": "d1"}
+    record = {
+        "profiles": [_region(0, 0, 0, 10)],
+        "sides": [{"kind": "symmetric", "distance": amount, "full_length": True}],
+        "solid": True,
+    }
+    top = {**_level(5.0), "type": "BRepFace", "made_by": {"index": 1, "cap": "end"}}
+    design, data = _standing(top)
+    design.sketches["d"] = _sketch("d", *_square("d", 2, 2, 3), z=5.0)
+    design.features[1] = dataclasses.replace(design.features[1], extrude=None, definition_kind="native")
+    data["sketches"][1]["origin"] = [0.0, 0.0, 5.0]
+    data["features"] = _sidecar(record)["features"]
+    laid = definitions.overlay(design, data)
+    assert laid.sketches["d"].lifted_by == (Lift("d1", 5.0, 0.5),)
+    laid.parameters.append(Parameter("d1", "10 mm", "AlongDistance", "mm", 10.0))
+    with Engine(tools.solidcraft_cli, [tmp_path]) as eng:
+        eng.new_design()
+        ctx = Context(eng, laid, {}, {}, {}, {}, {})
+        add_parameters(ctx)
+        build_sketch(laid.sketches["a"], "Sketch1", ctx)
+        map_extrude(laid.features[1], ctx)
+        build_sketch(laid.sketches["d"], "S", ctx)
+        eng.execute("parameters.change", {"changes": {"fusion_d1": "16 mm"}})
+        (body,) = eng.measure()["bodies"]
+        height = eng.query("sketch.inspect", {"sketch": "S"})["world_plane"]["origin"][2]
+    assert (body["bbox"]["min"][2], body["bbox"]["max"][2], height) == pytest.approx((-8.0, 8.0, 8.0))
 
 
 def test_only_the_side_the_file_leaves_unread_is_filled():
@@ -519,7 +550,7 @@ def test_a_sketch_stands_on_an_offset_plane_and_the_extrude_under_it():
     plane = _offset_plane({"index": 1, "cap": "end"})
     design, data = _standing(_level(7.0, index=9), [plane])
     laid = definitions.overlay(design, data)
-    assert laid.sketches["d"].lifted_by == (("d2", 2.0), ("d1", 5.0))
+    assert laid.sketches["d"].lifted_by == (Lift("d2", 2.0), Lift("d1", 5.0))
     assert laid.sketches["a"].lifted_by == ()
 
 
@@ -528,20 +559,20 @@ def test_a_sketch_on_a_region_of_another_follows_that_sketch():
     design, data = _standing({**_level(5.0), "type": "BRepFace", "made_by": {"index": 1, "cap": "end"}})
     data["sketches"][1]["origin"] = [0.0, 0.0, 5.0]
     design.sketches["d"] = _sketch("d", *_square("d", 2, 2, 3), z=5.0)
-    assert definitions.overlay(design, data).sketches["d"].lifted_by == (("d1", 5.0),)
+    assert definitions.overlay(design, data).sketches["d"].lifted_by == (Lift("d1", 5.0),)
     third = _sketch("e", *_square("e", 1, 1, 2), z=5.0)
     design.sketches["e"] = third
     design.features.append(_feature(3, "Sketch3", "sketch", sketch="e"))
     data["timeline"].append(_item(3, "Sketch3", "Sketch"))
     data["sketches"].append({**_plane(3, "Sketch3", z=5.0), "on": {**region, "sketch": {"index": 2}}})
-    assert definitions.overlay(design, data).sketches["e"].lifted_by == (("d1", 5.0),)
+    assert definitions.overlay(design, data).sketches["e"].lifted_by == (Lift("d1", 5.0),)
 
 
 @pytest.mark.parametrize(
     ("plane", "lifted", "ground"),
     [
         # A face no extrude's cap is (a side face): the offset, then the face itself.
-        (_offset_plane(None), (("d2", 2.0),), StandsOn((1.0, 1.0, 5.0), (0.0, 0.0, 1.0))),
+        (_offset_plane(None), (Lift("d2", 2.0),), StandsOn((1.0, 1.0, 5.0), (0.0, 0.0, 1.0))),
         # An offset that is not the distance between the two planes is not read as one.
         ({**_offset_plane(None), "offset": {"parameter": "d2", "value": 3.0}}, (), None),
         # A plane at an angle turns about an edge: where that edge is.
@@ -574,7 +605,7 @@ def test_an_offset_of_nothing_still_names_its_parameter_and_its_way():
     design, data = _standing(_level(5.0, index=9), [plane])
     design.sketches["d"] = _sketch("d", *_square("d", 2, 2, 3), z=5.0)
     data["sketches"][1]["origin"] = [0.0, 0.0, 5.0]
-    assert definitions.overlay(design, data).sketches["d"].lifted_by == (("-d2", 0.0), ("d1", 5.0))
+    assert definitions.overlay(design, data).sketches["d"].lifted_by == (Lift("-d2", 0.0), Lift("d1", 5.0))
 
 
 @pytest.mark.parametrize("now", [0.0, 20.0])
@@ -639,7 +670,7 @@ def test_a_sketch_on_a_side_face_moves_with_the_body(tools, tmp_path, whole):
 
 def test_a_sketch_moves_with_the_parameters_its_plane_follows(tools, tmp_path):
     sketch = _sketch("d", *_square("d", 2, 2, 3), z=7.0)
-    sketch = dataclasses.replace(sketch, lifted_by=(("d2", 2.0), ("d1", 5.0)))
+    sketch = dataclasses.replace(sketch, lifted_by=(Lift("d2", 2.0), Lift("d1", 5.0)))
     with Engine(tools.solidcraft_cli, [tmp_path]) as eng:
         eng.new_design()
         for name, value in (("d1", 5), ("d2", -2)):

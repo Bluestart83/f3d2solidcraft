@@ -24,7 +24,7 @@ from f3d2solidcraft.geometry import (
 from f3d2solidcraft.mappers import JOIN_TOUCHING, Context, NoGeometry, Unsupported, definition, register
 from f3d2solidcraft.mappers.faces import found_faces
 from f3d2solidcraft.mappers.outputs import name_outputs, no_target
-from f3d2solidcraft.mappers.params import negated
+from f3d2solidcraft.mappers.params import embedded, negated
 from f3d2solidcraft.model import Feature
 from f3d2solidcraft.oracle import (
     OracleUnavailable,
@@ -452,7 +452,10 @@ def _limit_along(ctx: Context, feature: Feature, second: bool) -> tuple[float, s
         )
         return along, f"{abs(along):.10g} mm", [said]
     length = ex.second_length_mm if second else ex.length_mm
-    size, warnings = _distance(ctx, length, ex.second_distance_param if second else ex.distance_param)
+    name = ex.second_distance_param if second else ex.distance_param
+    size, warnings = _distance(ctx, length, name)
+    if ex.whole_length and name in ctx.param_names:
+        size = f"{embedded(size)} / 2"
     sign = (-1.0 if second else 1.0) * (-1.0 if ex.backward_sides[1 if second else 0] else 1.0)
     return sign * length, size, warnings
 

@@ -871,11 +871,15 @@ def _extrude(
             "first": {"termination": _limit(sv.get("end"), values, normal, before)},
             "second": {"termination": _limit(sv.get("start"), values, normal, before)},
         }
-    elif span == "symmetric" and sv.get("measure") == "per_side":
+    elif span == "symmetric" and sv.get("measure") in ("per_side", "total"):
         # The same amount on each side of the plane: two sides that follow one parameter. Measured in
-        # total, the amount would be both sides together, which no file has shown yet.
-        side = {"termination": _limit({"kind": "amount", "value": sv.get("amount")}, values)}
-        extent = {"kind": "two_sided", "first": side, "second": dict(side)}
+        # total the amount is both sides together, and each is half of it.
+        limit = _limit({"kind": "amount", "value": sv.get("amount")}, values)
+        whole = sv["measure"] == "total"
+        if whole and limit["length"] is not None:
+            limit["length"] /= 2
+        side = {"termination": limit}
+        extent = {"kind": "two_sided", "first": side, "second": dict(side), "whole_length": whole}
     else:
         extent = {
             "kind": f"{span} measured {sv.get('measure')}" if span == "symmetric" else span or "unknown"

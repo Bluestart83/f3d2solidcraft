@@ -33,13 +33,15 @@ def followed(ctx: Context, sketch: Sketch, plane: dict, normal: Vec3, warnings: 
     """
     moved = []  # expressions that come to zero now
     said = []
-    for signed, now in sketch.lifted_by:
+    for signed, now, share in sketch.lifted_by:
         name = signed.removeprefix("-")
-        expression = named_length(ctx, name, now)
+        expression = named_length(ctx, name, now / share)
         if expression is None or signed != name:
-            expression = named_length(ctx, name, -now)
+            expression = named_length(ctx, name, -now / share)
             expression = negated(expression) if expression is not None else None
         if expression is not None:
+            if share != 1.0:
+                expression = f"{embedded(expression)} * {share:g}"
             moved.append(f"{embedded(expression)} - {now:.12g} mm")
             said.append(name)
     if sketch.stands_on is not None:
