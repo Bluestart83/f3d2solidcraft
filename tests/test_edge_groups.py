@@ -34,6 +34,19 @@ def test_groups_of_different_sizes_keep_each_edge_its_radius_and_parameter():
     assert op.edge_points == tuple(POINTS["s"][e] for e in ("e1", "e2", "e3"))
 
 
+def test_a_chord_among_radii_is_not_read_as_a_radius():
+    """SolidCraft rounds edges of several sizes by radius only, so such a fillet is not read at all."""
+    for groups in (
+        [_group(["e1"], 2.0), _chord_group(["e2"], 1.0)],
+        [_group(["e1"], 2.0), _chord_group(["e2"], 2.0)],
+        [_chord_group(["e1"], 2.0), _chord_group(["e2"], 1.0)],
+    ):
+        assert _edge_op({"definition": "fillet", "groups": groups}, POINTS) is None
+    same = [_chord_group(["e1"], 2.0), _chord_group(["e2"], 2.0)]
+    op = _edge_op({"definition": "fillet", "groups": same}, POINTS)
+    assert op.chord and op.edge_count == 2
+
+
 def test_a_group_with_an_edge_the_file_gives_no_point_for_is_not_read():
     groups = [_group(["e1"]), _group(["e9"], 1.0)]
     assert _edge_op({"definition": "fillet", "groups": groups}, POINTS) is None
