@@ -282,6 +282,26 @@ def test_a_face_fusion_projects_whole_is_one_link(tools):
     assert not [w for w in warnings if "do not follow" in w]
 
 
+def test_the_curves_of_a_face_are_read_off_the_sketch_and_not_off_the_reply(tools):
+    """Read on a private design: the reply named a circle whole that the sketch has as two arcs."""
+    with Engine(tools.solidcraft_cli) as eng:
+        eng.new_design()
+        seen = _top_of_a_box(eng)
+        run = eng.execute
+
+        def renamed(command, params=None):
+            out = run(command, params)
+            if command == "sketch.project":
+                for link in out["links"]:
+                    link["curves"] = ["c1", *link["curves"][1:]]
+            return out
+
+        eng.execute = renamed
+        ctx, _ = _built(eng, _sketch("s", 5.0, seen), bodies=["Body1"])
+        links = eng.query("sketch.inspect", {"sketch": "s"})["links"]
+        assert [link["source"]["type"] for link in links] == ["face"] and len(ctx.curve_ids) == 4
+
+
 def test_a_face_that_gives_more_than_the_file_has_is_linked_edge_by_edge(tools):
     """The designer deleted one of the curves: the whole face would bring it back."""
     with Engine(tools.solidcraft_cli) as eng:

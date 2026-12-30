@@ -143,9 +143,11 @@ def _whole_faces(
             made = ctx.engine.execute("sketch.project", {"refs": [ref], "construction": flags.pop()})
         except CommandRefused:
             continue
-        curves = {c["id"]: c for c in ctx.engine.query("sketch.inspect", {})["curves"]}
-        # Of a long outline `created` holds only the count; the link names every curve of it.
-        drawn = [curves[c] for link in made["links"] for c in link["curves"]]
+        # Of a long outline `created` holds only the count; the link has every curve of it. The curves are
+        # read off the sketch, not off the reply: a circle whose edge the outline cuts is named whole there
+        # and is two arcs, under other ids, in the sketch.
+        links = {link["link"] for link in made["links"]}
+        drawn = [c for c in ctx.engine.query("sketch.inspect", {})["curves"] if c.get("link") in links]
         outline = _as_outline(members, drawn)
         if outline is None:
             ctx.engine.undo()
