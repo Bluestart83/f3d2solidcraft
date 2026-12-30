@@ -1290,6 +1290,19 @@ def _draw_text(ctx: Context, e: SketchEntity) -> tuple[dict, list[str]]:
     return {**params, "height": f"{embedded(height)} * {scale:.9g}", "at": centre}, warnings
 
 
+def _fusion_box(box: fonts.Box, angle: float, from_baseline: bool) -> fonts.Box:
+    """The box Fusion gives a text whose outline has this one when it is level, about the same anchor.
+
+    Fusion turns the box with the text and gives what holds it, which is more than the turned letters
+    fill. That of a text without a layout starts at the baseline even where every letter is above it.
+    """
+    (x0, y0), (x1, y1) = box
+    y0 = min(y0, 0.0) if from_baseline else y0
+    c, s = math.cos(angle), math.sin(angle)
+    corners = [(c * x - s * y, s * x + c * y) for x in (x0, x1) for y in (y0, y1)]
+    return [min(p[i] for p in corners) for i in range(2)], [max(p[i] for p in corners) for i in range(2)]
+
+
 def _text_box(ctx: Context, params: dict) -> tuple[list[float], list[float]]:
     """The corners of a text's outline drawn with its anchor at the origin, measured and undone."""
     with rolled_back(ctx.engine, ctx.engine.undo_depth()):
@@ -1325,19 +1338,6 @@ def _name(feature: Feature, ctx: Context) -> str:
     if feature.name not in taken:
         return feature.name
     return next(
-def _fusion_box(box: fonts.Box, angle: float, from_baseline: bool) -> fonts.Box:
-    """The box Fusion gives a text whose outline has this one when it is level, about the same anchor.
-
-    Fusion turns the box with the text and gives what holds it, which is more than the turned letters
-    fill. That of a text without a layout starts at the baseline even where every letter is above it.
-    """
-    (x0, y0), (x1, y1) = box
-    y0 = min(y0, 0.0) if from_baseline else y0
-    c, s = math.cos(angle), math.sin(angle)
-    corners = [(c * x - s * y, s * x + c * y) for x in (x0, x1) for y in (y0, y1)]
-    return [min(p[i] for p in corners) for i in range(2)], [max(p[i] for p in corners) for i in range(2)]
-
-
         f"{feature.name} ({n})" for n in range(2, len(taken) + 3) if f"{feature.name} ({n})" not in taken
     )
 

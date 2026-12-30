@@ -361,8 +361,6 @@ def test_a_text_stays_live_where_and_as_tall_as_fusion_draws_it(tools, tmp_path)
     assert taken == {"type": "text_regions", "links": [link["id"]]}
 
 
-def _parametric(eng, tmp, ours, parameters, base=None):
-    """An extrude of a 10 mm square at z = 20 with these parameters of its own, and how to read it."""
 @pytest.mark.parametrize(("words", "angle"), [("+  -", 0.0), ("SH", 0.0), ("SH", 30.0), ("- -", -20.0)])
 def test_an_older_text_is_as_tall_as_its_letters_not_as_the_box_fusion_gives_it(tools, words, angle):
     """Fusion's box of one starts at the baseline and turns with it: neither is the letters' own."""
@@ -386,6 +384,8 @@ def test_an_older_text_is_as_tall_as_its_letters_not_as_the_box_fusion_gives_it(
         assert eng.query("expr.evaluate", {"expression": drawn["height"]})["value"] == pytest.approx(7)
 
 
+def _parametric(eng, tmp, ours, parameters, base=None):
+    """An extrude of a 10 mm square at z = 20 with these parameters of its own, and how to read it."""
     sketch = _sketch("a", *_square("a", 0, 0, 10), z=20.0)
     design = _design(ours, [sketch])
     kept = [Parameter(n, x, role, unit, None) for n, role, x, unit, _ in parameters]
