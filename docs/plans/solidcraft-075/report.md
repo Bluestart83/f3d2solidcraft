@@ -356,3 +356,67 @@ Ruff clean. Plain suite 653 passed, 153 skipped. Public corpus suite 801 passed,
   import more because a mesh the file holds is now listed; before, it was left out without a word.
 - Slower: 13 designs take longer, up to 156 s, and 6 use more memory, up to 3.9 GB. Up to 30 s of that is the
   exercise of the parameters, the rest is features built instead of imported.
+
+## Lot 8: the 21 parameters lot 7 did not explain
+
+Measured on 2026-12-30, on the Mac, SolidCraft 0.77.0, cadmpeg main, source of `b576575`. Same 18 private designs.
+
+**Result**
+
+- 390 of the 557 parameters that change something give Fusion's result (lot 7: 382 of 554).
+- None that was right was lost. One leaves the count: it used to add a face for nothing, it now changes nothing on
+  either side, as in Fusion.
+- 4 designs proven, as before.
+
+**The 21, by cause**
+
+| Cause | Parameters | Whose | Now |
+|---|---|---|---|
+| the Fusion reference kept the state of the change tried before it | 3 | ours (recorder) | right |
+| half ellipse drawn as conics that nothing held: its two dimensions, and two others whose fillets then failed | 4 | ours | 3 right; 1 differs because Fusion's own arc leaves its constrained point by 0.0026 mm |
+| box of a text misread: with a space in it, it reaches down to the baseline, and it turns with the text | 2 | ours | right |
+| face of a long outline linked edge by edge | 3 | ours, then SolidCraft | the link holds; each stops on a later feature (below) |
+| plane turned about an edge stood still | 1 | ours, then SolidCraft | it turns; a chamfer on a swept corner is lost after it |
+| pick on a swept corner face, named by a running number | 1 | SolidCraft, neutral case kept | error |
+| sketch Fusion leaves free | 1 | SolidCraft, neutral case kept | placed otherwise |
+| pieces that no longer touch stay in one body after a join | 1 | SolidCraft, neutral case kept | one body for two |
+| loft connector takes a number, not an expression | 1 | SolidCraft, neutral case kept | error |
+| fillet "not a closed solid" on an edge the change does not touch | 1 | SolidCraft, **not proven**: 14 neutral variants build | error |
+| how Fusion pairs the sections of a loft is not in the file | 2 | ambiguous in Fusion | 0.1 % off |
+| Fusion's volume reading: its own STEP of the change weighs what ours does | 1 | neither | differs, tolerance kept |
+
+What the three faces of a long outline stop on: a chamfer on a swept corner (neutral case kept), a projected face
+split in two by a pocket (neutral case kept), and regions that go when the pieces bounding them come apart (seen on
+the design only, not proven). The small difference left in the sweep of the turned plane is not explained: a neutral
+sweep of a turned square gives the calculated volume.
+
+**What was fixed**
+
+- The recorder reads each change from an import of its own. 17 parameters of 5 designs read otherwise than before.
+  Three that Fusion was said to mark as faulty are healthy, so they now count, and they are wrong here: two in a sketch
+  Fusion leaves partly free, one a tapered base whose later sketches report conflicting constraints. Not explained
+  further, not fixed.
+- One link to a whole face is kept when the engine cuts its outline into other curves, and when the outline is long
+  (past some number of curves the engine names them in the link alone, not in `created`).
+- An arc of an ellipse that ends on its axes keeps them: centre, axis ends and tangent corners are held, so its
+  dimensions drive it and it stays an exact ellipse.
+- A plane at an angle about an edge follows its parameter, turned the way Fusion turns it (24 cases measured in a
+  neutral document).
+- A text's height is worked out from what its box really is.
+
+**Corrects lot 7**: its rows "not explained" (2, 8 and 11 parameters) are the table above.
+
+**To know**: `ee5423a` does not parse (a piece staged in the wrong place); `267ca2d`, right after, repairs it.
+A bisect must skip it.
+
+**Expected values changed in existing tests**: none, only tests added, one or more per fixed cause.
+
+**Gates, at `b576575`**
+
+Ruff clean. Plain suite 676 passed, 153 skipped. Public corpus suite 824 passed, 5 skipped. No failure. 23 tests
+more than lot 7 in each.
+
+**Bench of the owner's exports (35 files), against lot 7's**
+
+28 verified before, 28 now, the same ones. Every count (native, imported, exact, failed, missing or extra bodies) is
+the same for each of the 35. Slowest 156 s as before; peak memory 2.4 GB for 3.9.

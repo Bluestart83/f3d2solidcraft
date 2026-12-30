@@ -28,6 +28,8 @@
   unread are Fusion's.
 - A text in a font SolidCraft cannot open by name is drawn from a file of the same font, when an application
   keeps one and it gives Fusion's outline. SolidCraft is then allowed to read that file's folder.
+- With `--definitions`, a plane turned about an edge follows its angle, a face with a long outline is projected
+  as one link, and an arc of an ellipse that ends on its axes answers to their dimensions.
 
 ## 0.4.2
 

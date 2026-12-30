@@ -53,9 +53,10 @@ needed once per design.
     python3 scripts/parameter_check.py <design.solidcraft> --reference <references> --out <results>
 
 The first runs in the owner's Fusion: for each parameter it imports the local file into a new document (one
-that served before may answer from what is left of the last change), changes that parameter alone (5 %, one more for a count, 0.5 mm or 1 degree from zero, the
-other way round where the first fails), records every body, and closes without saving. It
-takes `/tmp/fusion.lock` for each script and does not start while a saved document is open.
+that served before may answer from what is left of the last change), changes that parameter alone (5 %, one
+more for a count, 0.5 mm or 1 degree from zero, the other way round where the first fails), records every
+body, and closes without saving. It takes `/tmp/fusion.lock` for each script and does not start while a saved
+document is open.
 
 The second needs no Fusion. Per parameter: `same`; `same_with_other_faces` (volume, box and centre of mass
 agree, the faces are split otherwise); `placed_otherwise_in_a_free_sketch` (the same matter elsewhere, from
